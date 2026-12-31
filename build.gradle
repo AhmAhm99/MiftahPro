@@ -1,0 +1,2047 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+}
+apply plugin: 'com.android.application'
+repositories { google(); mavenCentral() }
+android {
+    namespace 'com.noor.keyboard'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.noor.keyboard'
+        minSdk 24
+        targetSdk 34
+        versionCode 10
+        versionName '1.9'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+    }
+}
+dependencies {
+    implementation 'com.google.mlkit:translate:17.0.3'
+}
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <application android:allowBackup="false" android:label="Miftah Pro" android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".Miftah$SettingsActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".Miftah$StickerProvider" android:authorities="com.noor.keyboard.stickers"
+            android:exported="false" android:grantUriPermissions="true" />
+        <service android:name=".Miftah$NoorIme" android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>
+package com.noor.keyboard;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.inputmethodservice.InputMethodService;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.provider.OpenableColumns;
+import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputContentInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+import com.google.mlkit.common.model.DownloadConditions;
+import com.google.mlkit.nl.translate.TranslateLanguage;
+import com.google.mlkit.nl.translate.Translation;
+import com.google.mlkit.nl.translate.Translator;
+import com.google.mlkit.nl.translate.TranslatorOptions;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public final class Miftah {
+
+    /** Clipboard history, stored only on the phone. Pinned items stay first. */
+    static final class Clips {
+        static final class Item {
+            final String text;
+            boolean pinned;
+            Item(String text, boolean pinned) { this.text = text; this.pinned = pinned; }
+        }
+
+        private static final int MAX = 30; // unpinned items kept
+
+        static List<Item> load(Context c) {
+            List<Item> list = new ArrayList<>();
+            try {
+                JSONArray a = new JSONArray(Prefs.get(c).getString("clips", "[]"));
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    list.add(new Item(o.getString("t"), o.optBoolean("p")));
+                }
+            } catch (JSONException ignored) {
+            }
+            return list;
+        }
+
+        private static void save(Context c, List<Item> list) {
+            JSONArray a = new JSONArray();
+            int loose = 0;
+            for (boolean pinned : new boolean[]{true, false}) {
+                for (Item item : list) {
+                    if (item.pinned != pinned || (!pinned && ++loose > MAX)) continue;
+                    try {
+                        a.put(new JSONObject().put("t", item.text).put("p", pinned));
+                    } catch (JSONException ignored) {
+                    }
+                }
+            }
+            Prefs.get(c).edit().putString("clips", a.toString()).apply();
+        }
+
+        static void add(Context c, String text) {
+            SharedPreferences p = Prefs.get(c);
+            // the same clipboard content is offered again each time the keyboard opens
+            if (text.equals(p.getString("lastClip", ""))) return;
+            List<Item> list = load(c);
+            boolean pinned = false;
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (list.get(i).text.equals(text)) pinned |= list.remove(i).pinned;
+            }
+            list.add(0, new Item(text, pinned));
+            p.edit().putString("lastClip", text).apply();
+            save(c, list);
+        }
+
+        static void togglePin(Context c, int index) {
+            List<Item> list = load(c);
+            if (index >= list.size()) return;
+            list.get(index).pinned = !list.get(index).pinned;
+            save(c, list);
+        }
+
+        static void remove(Context c, int index) {
+            List<Item> list = load(c);
+            if (index >= list.size()) return;
+            list.remove(index);
+            save(c, list);
+        }
+
+        static void clear(Context c) {
+            Prefs.get(c).edit().remove("clips").apply();
+        }
+    }
+
+    /** Text decoration applied while typing, plus frames around text. */
+    static final class Decor {
+        static final String[] NAMES = {"عادي", "تطـويل", "تَشكِيلُ", "خط سفلي", "مشطوب",
+                "Bold", "Sans", "Script", "Fraktur", "Mono", "Circle", "Wide", "Square"};
+        static final String[][] FRAMES = {
+            {"꧁", "꧂"}, {"『", "』"}, {"★彡 ", " 彡★"}, {"•°¯`• ", " •´¯°•"},
+            {"﴾ ", " ﴿"}, {"✿ ", " ✿"}, {"♡ ", " ♡"}, {"⟦", "⟧"},
+        };
+        // letters that join to the following letter
+        private static final String JOINING = "بتثجحخسشصضطظعغفقكلمنهيئ";
+        private static int turn;
+
+        static String apply(int mode, String ch, CharSequence before) {
+            if (ch.length() != 1) return ch;
+            char c = ch.charAt(0);
+            boolean arabic = c >= 0x0621 && c <= 0x064A;
+            switch (mode) {
+                case 1: {
+                    if (!arabic || c == 'ء' || before == null || before.length() == 0) return ch;
+                    char prev = before.charAt(before.length() - 1);
+                    boolean lamAlef = prev == 'ل' && "اأإآ".indexOf(c) >= 0;
+                    return JOINING.indexOf(prev) >= 0 && !lamAlef ? "ـ" + ch : ch;
+                }
+                case 2:
+                    if (!arabic || "اىةءو".indexOf(c) >= 0) return ch;
+                    return ch + "\u064E\u0650\u064F".charAt(turn++ % 3);
+                case 3: return c == ' ' ? ch : ch + "\u0332";
+                case 4: return c == ' ' ? ch : ch + "\u0336";
+                case 5: return math(c, 0x1D400, 0x1D41A, 0x1D7CE);
+                case 6: return math(c, 0x1D5D4, 0x1D5EE, 0x1D7EC);
+                case 7: return math(c, 0x1D4D0, 0x1D4EA, 0);
+                case 8: return math(c, 0x1D56C, 0x1D586, 0);
+                case 9: return math(c, 0x1D670, 0x1D68A, 0x1D7F6);
+                case 10: return math(c, 0x24B6, 0x24D0, 0);
+                case 11: return math(c, 0xFF21, 0xFF41, 0xFF10);
+                case 12: return math(c, 0x1F130, 0x1F130, 0);
+                default: return ch;
+            }
+        }
+
+        private static String math(char c, int upper, int lower, int digit) {
+            int point = c;
+            if (c >= 'A' && c <= 'Z') point = upper + c - 'A';
+            else if (c >= 'a' && c <= 'z') point = lower + c - 'a';
+            else if (c >= '0' && c <= '9' && digit != 0) point = digit + c - '0';
+            return new String(Character.toChars(point));
+        }
+    }
+
+    public static class KeyboardView extends View {
+        interface Listener {
+            void onText(String s);
+            void onType(String s);
+            void onFrame(int index);
+            void onVoice(boolean arabic);
+            void onTranslate();
+            void onLive();
+            void onCloseBar();
+            void onSpeak();
+            void onMacroText(String s);
+            void onMacro(String s);
+            void onCommand(String cmd);
+            void onClick();
+            void onSticker(String id);
+        }
+
+        private static final class Key {
+            final String label, code;   // code: "t:" text, "m:" macro, "c:" command
+            final float weight;
+            final boolean special;
+            final RectF r = new RectF();
+            Key(String label, String code, float weight, boolean special) {
+                this.label = label; this.code = code; this.weight = weight; this.special = special;
+            }
+        }
+
+        private final Listener listener;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float dp;
+        private final Path path = new Path();
+        private Bitmap photo;
+        private Typeface font;
+        private final List<List<Key>> rows = new ArrayList<>();
+        private SharedPreferences p;
+        private boolean arabic = true, shift;
+        private int page; // 0 letters, 1 symbols, 2 more symbols, 3 emoji, 4 stickers
+        private int tab, stickerPage;
+        private boolean listening;
+        private String bar; // live translation strip, null when hidden
+
+        void setBar(String text) {
+            if (text == null ? bar == null : text.equals(bar)) return;
+            bar = text;
+            cancelPress();
+            build();
+        }
+        private int langPage, clipPage;
+        private boolean pickSource; // which side the language grid changes
+
+        void setListening(boolean on) {
+            if (listening == on) return;
+            listening = on;
+            cancelPress();
+            build();
+        }
+        private final HashMap<String, Bitmap> thumbs = new HashMap<>();
+
+        private Key pressed;
+        private int pointer = -1;
+        private float downX;
+        private boolean consumed;
+        private String[] alts;
+        private int altIndex;
+        private final RectF altBox = new RectF();
+
+        private final Runnable longPress = this::onLong;
+        private final Runnable repeat = new Runnable() {
+            @Override public void run() {
+                listener.onCommand("delete");
+                postDelayed(this, 55);
+            }
+        };
+
+        KeyboardView(Context c, Listener l) {
+            super(c);
+            listener = l;
+            dp = c.getResources().getDisplayMetrics().density;
+            reload();
+        }
+
+        void reload() {
+            p = Prefs.get(getContext());
+            page = 0;
+            shift = false;
+            cancelPress();
+            thumbs.clear();
+            font = loadFont();
+            File bg = new File(getContext().getFilesDir(), "background.jpg");
+            photo = bg.exists() ? BitmapFactory.decodeFile(bg.getPath()) : null;
+            build();
+        }
+
+        private Typeface loadFont() {
+            int i = p.getInt("font", 0);
+            int style = p.getInt("style", Typeface.NORMAL);
+            if (i >= 0 && i < Prefs.FAMILIES.length) return Typeface.create(Prefs.FAMILIES[i], style);
+            try {
+                return Typeface.create(Typeface.createFromFile(new File(getContext().getFilesDir(), "font.ttf")), style);
+            } catch (RuntimeException e) {
+                return Typeface.create(Typeface.DEFAULT, style);
+            }
+        }
+
+        private static Key text(String s) { return new Key(s, "t:" + s, 1, false); }
+        private static Key cmd(String label, String c, float w) { return new Key(label, "c:" + c, w, true); }
+
+        private List<Key> row(String chars) {
+            List<Key> r = new ArrayList<>();
+            for (String s : chars.split(" ")) r.add(text(shift && !arabic && page == 0 ? s.toUpperCase() : s));
+            rows.add(r);
+            return r;
+        }
+
+        private void build() {
+            rows.clear();
+            if (bar != null) {
+                List<Key> strip = new ArrayList<>();
+                strip.add(cmd("✕", "closeBar", 1));
+                strip.add(new Key(bar, "b:", 7, true));
+                strip.add(cmd("🔊", "speak", 1));
+                rows.add(strip);
+            }
+            List<Key> tools = new ArrayList<>();
+            tools.add(cmd("⚙", "settings", 1));
+            tools.add(cmd(listening ? "⏹ أسمعك" : "🎤", "voice", listening ? 2 : 1));
+            tools.add(cmd("ترجمة", "translator", 1.3f));
+            tools.add(cmd("حافظة", "history", 1.3f));
+            tools.add(cmd("الكل", "all", 1));
+            tools.add(cmd("نسخ", "copy", 1));
+            tools.add(cmd("قص", "cut", 1));
+            tools.add(cmd("لصق", "paste", 1));
+            tools.add(cmd("◀", "left", 1));
+            tools.add(cmd("▶", "right", 1));
+            rows.add(tools);
+
+            List<Key> macros = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                String m = p.getString("macro" + i, i == 0 ? "السلام عليكم" : i == 1 ? "{date}" : "");
+                if (m.isEmpty()) continue;
+                String label = m.length() > 9 ? m.substring(0, 8) + "…" : m;
+                macros.add(new Key(label, "m:" + m, 1, true));
+            }
+            if (!macros.isEmpty()) rows.add(macros);
+
+            if (page < 3 && p.getBoolean("numbers", true)) row("1 2 3 4 5 6 7 8 9 0");
+
+            List<Key> last;
+            if (page == 1) {
+                row("@ # $ % & - + ( ) /");
+                row("* \" ' : ; ! ؟ ، ؛ =");
+                last = row("_ \\ | ~ < > [ ]");
+                last.add(0, cmd("٢/١", "more", 1.5f));
+            } else if (page == 2) {
+                row("١ ٢ ٣ ٤ ٥ ٦ ٧ ٨ ٩ ٠");
+                row("َ ً ُ ٌ ِ ٍ ْ ّ ـ");
+                last = row("{ } ^ € £ ¥ « »");
+                last.add(0, cmd("١/٢", "sym", 1.5f));
+            } else if (page == 7) {
+                List<Clips.Item> clips = Clips.load(getContext());
+                int pages = Math.max(1, (clips.size() + 3) / 4);
+                clipPage = (clipPage + pages) % pages;
+                for (int n = clipPage * 4; n < Math.min(clips.size(), clipPage * 4 + 4); n++) {
+                    List<Key> line = new ArrayList<>();
+                    line.add(new Key("📌", "p:" + n, 1, !clips.get(n).pinned));
+                    String text = clips.get(n).text;
+                    line.add(new Key(text.length() > 200 ? text.substring(0, 200) : text, "h:" + n, 7, false));
+                    line.add(new Key("✕", "x:" + n, 1, true));
+                    rows.add(line);
+                }
+                if (clips.isEmpty()) {
+                    List<Key> none = new ArrayList<>();
+                    none.add(cmd("الحافظة فارغة، انسخ نصاً ليظهر هنا", "none", 1));
+                    rows.add(none);
+                }
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("‹", "clipPrev", 2));
+                last.add(cmd((clipPage + 1) + " / " + pages, "none", 1));
+                last.add(cmd("›", "clipNext", 2));
+            } else if (page == 6) {
+                String from = p.getString("from", "ar"), to = p.getString("to", "en");
+                List<Key> head = new ArrayList<>();
+                head.add(new Key("من: " + Translate.name(from), "c:pickFrom", 2, !pickSource));
+                head.add(cmd("⇄", "swap", 1));
+                head.add(new Key("إلى: " + Translate.name(to), "c:pickTo", 2, pickSource));
+                rows.add(head);
+                List<String> codes = Translate.languages();
+                int pages = Math.max(1, (codes.size() + 11) / 12);
+                langPage = (langPage + pages) % pages;
+                String chosen = pickSource ? from : to;
+                last = null;
+                for (int i = 0; i < 12; i++) {
+                    if (i % 4 == 0) { last = new ArrayList<>(); rows.add(last); }
+                    int n = langPage * 12 + i;
+                    last.add(n < codes.size()
+                            ? new Key(Translate.name(codes.get(n)), "l:" + codes.get(n), 1, !codes.get(n).equals(chosen))
+                            : new Key("", "c:none", 1, true));
+                }
+                // "none" keys here must not be mistaken for tall sticker rows
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("‹", "langPrev", 1));
+                last.add(cmd("ترجم النص", "translate", 2));
+                last.add(new Key(p.getBoolean("live", false) ? "مباشر ✓" : "مباشر", "c:live", 2,
+                        !p.getBoolean("live", false)));
+                last.add(cmd("›", "langNext", 1));
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("Google Translate · " + (langPage + 1) + "/" + pages, "none", 1));
+            } else if (page == 5) {
+                int mode = p.getInt("decor", 0);
+                last = null;
+                for (int i = 0; i < Decor.NAMES.length; i++) {
+                    if (i % 4 == 0) { last = new ArrayList<>(); rows.add(last); }
+                    String sample = i < 5 ? Decor.NAMES[i] : Decor.apply(i, "A", null) + Decor.apply(i, "b", null)
+                            + " " + Decor.NAMES[i];
+                    last.add(new Key(sample, "d:" + i, 1, i != mode));
+                }
+                for (int i = 0; i < Decor.FRAMES.length; i++) {
+                    if (i % 4 == 0) { last = new ArrayList<>(); rows.add(last); }
+                    last.add(new Key(Decor.FRAMES[i][0].trim() + " " + Decor.FRAMES[i][1].trim(), "f:" + i, 1, false));
+                }
+            } else if (page == 4) {
+                List<Key> tabs = new ArrayList<>();
+                for (int i = 0; i < Stickers.TABS.length; i++) {
+                    tabs.add(new Key(Stickers.TABS[i], "g:" + i, 1, i != tab));
+                }
+                rows.add(tabs);
+                List<String> ids = Stickers.list(getContext(), tab);
+                int pages = Math.max(1, (ids.size() + 7) / 8);
+                stickerPage = (stickerPage + pages) % pages;
+                for (int r = 0; r < 2; r++) {
+                    List<Key> line = new ArrayList<>();
+                    for (int i = 0; i < 4; i++) {
+                        int n = stickerPage * 8 + r * 4 + i;
+                        line.add(n < ids.size() ? new Key("", "s:" + ids.get(n), 1, false)
+                                : new Key("", "c:blank", 1, false));
+                    }
+                    rows.add(line);
+                }
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("‹ السابق", "prev", 2));
+                last.add(cmd((stickerPage + 1) + " / " + pages, "none", 1));
+                last.add(cmd("التالي ›", "next", 2));
+            } else if (page == 3) {
+                row("😀 😂 🤣 😊 😍 😘 😎 🤔");
+                row("😢 😭 😡 😴 🤯 🥳 😇 🙄");
+                row("👍 👎 👏 🙏 💪 👌 ✌️ 🤝");
+                last = row("❤️ 💔 🔥 ✨ 🌹 🎉 ✅");
+            } else if (arabic) {
+                row("ض ص ث ق ف غ ع ه خ ح ج");
+                row("ش س ي ب ل ا ت ن م ك ط");
+                last = row("ذ ء ؤ ر ى ة و ز ظ د");
+            } else {
+                row("q w e r t y u i o p");
+                row("a s d f g h j k l");
+                last = row("z x c v b n m");
+                last.add(0, cmd(shift ? "⬆" : "⇧", "shift", 1.5f));
+            }
+            if (page != 4 && page != 6 && page != 7) last.add(cmd("⌫", "delete", 1.5f));
+
+            List<Key> bottom = new ArrayList<>();
+            bottom.add(cmd(page == 0 ? "؟123" : arabic ? "أبج" : "ABC", page == 0 ? "sym" : "letters", 1.5f));
+            bottom.add(cmd("🌐", "lang", 1));
+            bottom.add(cmd("☺", "emoji", 1));
+            bottom.add(cmd("ملصق", "stickers", 1.3f));
+            bottom.add(cmd("زخرفة", "decor", 1.4f));
+            String quick = p.getString("quick", "،");
+            if (!quick.isEmpty()) bottom.add(text(quick));
+            bottom.add(new Key(arabic ? "العربية" : "English", "t: ", 4, false));
+            bottom.add(text("."));
+            bottom.add(cmd("⏎", "enter", 1.5f));
+            rows.add(bottom);
+            requestLayout();
+            invalidate();
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            float rowH = p.getInt("height", 50) * dp;
+            setMeasuredDimension(MeasureSpec.getSize(w), Math.round(units() * rowH + 8 * dp));
+        }
+
+        // sticker rows are taller than key rows
+        private static float tall(List<Key> r) {
+            String c = r.get(0).code;
+            if (r.size() > 1 && (r.get(1).code.equals("b:") || r.get(1).code.startsWith("h:"))) return 1.5f;
+            return c.startsWith("s:") || c.equals("c:blank") ? 1.8f : 1f;
+        }
+
+        private float units() {
+            float n = 0;
+            for (List<Key> r : rows) n += tall(r);
+            return n;
+        }
+
+        private void layoutKeys() {
+            float unitH = (getHeight() - 8 * dp) / units();
+            float y = 4 * dp;
+            for (List<Key> r : rows) {
+                float rowH = unitH * tall(r);
+                float total = 0;
+                for (Key k : r) total += k.weight;
+                float unit = (getWidth() - 4 * dp) / Math.max(total, 1);
+                float x = 2 * dp;
+                for (Key k : r) {
+                    k.r.set(x + 2 * dp, y + 3 * dp, x + unit * k.weight - 2 * dp, y + rowH - 3 * dp);
+                    x += unit * k.weight;
+                }
+                y += rowH;
+            }
+        }
+
+        private int rgb(float x, float y) {
+            float speed = p.getInt("speed", 40);
+            float t = (SystemClock.uptimeMillis() % 1000000L) * speed / 400f;
+            float hue = (x / Math.max(getWidth(), 1) * 240 + y / dp * 0.5f + t) % 360;
+            return Color.HSVToColor(new float[]{hue, 0.85f, 1f});
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int[] th = Prefs.THEMES[Math.min(p.getInt("theme", 0), Prefs.THEMES.length - 1)];
+            boolean glow = p.getBoolean("rgb", true);
+            float radius = p.getInt("radius", 10) * dp;
+            layoutKeys();
+            int shape = p.getInt("shape", 0);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF000000);
+            paint.setShader(new LinearGradient(0, 0, getWidth(), getHeight(), th[0], th[5], Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, getWidth(), getHeight(), paint);
+            paint.setShader(null);
+            int keyAlpha = 100;
+            if (photo != null) {
+                // centre-crop the photo, then dim it so letters stay readable
+                float scale = Math.max(getWidth() / (float) photo.getWidth(), getHeight() / (float) photo.getHeight());
+                int sw = Math.round(getWidth() / scale), sh = Math.round(getHeight() / scale);
+                int sx = (photo.getWidth() - sw) / 2, sy = (photo.getHeight() - sh) / 2;
+                c.drawBitmap(photo, new Rect(sx, sy, sx + sw, sy + sh), new Rect(0, 0, getWidth(), getHeight()), paint);
+                paint.setColor(Color.argb(p.getInt("dim", 30) * 255 / 100, 0, 0, 0));
+                c.drawRect(0, 0, getWidth(), getHeight(), paint);
+                keyAlpha = p.getInt("opacity", 70);
+            }
+            paint.setTextAlign(Paint.Align.CENTER);
+            for (List<Key> r : rows) {
+                for (Key k : r) {
+                    boolean sticker = k.code.startsWith("s:");
+                    outline(k.r, sticker ? 0 : shape, radius);
+                    paint.setStyle(Paint.Style.FILL);
+                    if (shape == 8 && !sticker && k != pressed) {
+                        // raised key: darker base under the face
+                        paint.setColor(0x80000000);
+                        path.offset(0, 3 * dp);
+                        c.drawPath(path, paint);
+                        path.offset(0, -3 * dp);
+                    }
+                    if (k == pressed || shape != 10 || sticker) {
+                        int fill = k == pressed ? th[4] : k.special ? th[2] : th[1];
+                        paint.setColor(fill);
+                        if (k != pressed) paint.setAlpha(Color.alpha(fill) * keyAlpha / 100);
+                        c.drawPath(path, paint);
+                    }
+                    if (shape != 10) {
+                        if (glow) {
+                            int color = rgb(k.r.centerX(), k.r.centerY());
+                            paint.setStyle(Paint.Style.STROKE);
+                            paint.setStrokeWidth(4 * dp);
+                            paint.setColor((color & 0x00FFFFFF) | 0x44000000);
+                            c.drawPath(path, paint);
+                            paint.setStrokeWidth(1.3f * dp);
+                            paint.setColor(color);
+                            c.drawPath(path, paint);
+                        } else if (th[6] != 0) {
+                            paint.setStyle(Paint.Style.STROKE);
+                            paint.setStrokeWidth(1.3f * dp);
+                            paint.setColor(th[6]);
+                            c.drawPath(path, paint);
+                        }
+                    }
+                    int custom = p.getInt("textColor", 0);
+                    int textColor = custom != 0 ? custom
+                            : shape == 10 && glow ? rgb(k.r.centerX(), k.r.centerY()) : th[3];
+                    if (k.code.equals("b:") || k.code.startsWith("h:")) paragraph(c, k.label, k.r, textColor);
+                    else if (sticker) drawSticker(c, k);
+                    else label(c, k.label, k.r, textColor, k.special ? 15 : 21);
+                }
+            }
+            if (alts != null && pressed != null) {
+                paint.setColor(th[4]);
+                c.drawRoundRect(altBox, radius, radius, paint);
+                float w = altBox.width() / alts.length;
+                for (int i = 0; i < alts.length; i++) {
+                    RectF cell = new RectF(altBox.left + i * w, altBox.top, altBox.left + (i + 1) * w, altBox.bottom);
+                    if (i == altIndex) {
+                        paint.setColor(th[0]);
+                        c.drawRoundRect(cell, radius, radius, paint);
+                    }
+                    label(c, alts[i], cell, i == altIndex ? th[3] : th[0], 22);
+                }
+            }
+            if (glow && isShown()) postInvalidateDelayed(33);
+        }
+
+        private void paragraph(Canvas c, String s, RectF r, int color) {
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setColor(color);
+            tp.setTextSize(14 * dp);
+            int width = Math.max(1, (int) (r.width() - 12 * dp));
+            StaticLayout text = StaticLayout.Builder.obtain(s, 0, s.length(), tp, width)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
+            c.save();
+            c.clipRect(r);
+            c.translate(r.left + 6 * dp, r.centerY() - text.getHeight() / 2f);
+            text.draw(c);
+            c.restore();
+        }
+
+        /** Builds the outline of one key into "path". */
+        private void outline(RectF r, int shape, float radius) {
+            path.reset();
+            float l = r.left, t = r.top, rt = r.right, b = r.bottom;
+            float cx = r.centerX(), cy = r.centerY();
+            float cut = Math.min(r.width(), r.height()) * 0.28f;
+            switch (shape) {
+                case 1:
+                    path.addRect(r, Path.Direction.CW);
+                    break;
+                case 2:
+                    path.addRoundRect(r, r.height() / 2, r.height() / 2, Path.Direction.CW);
+                    break;
+                case 3: {
+                    // circle for narrow keys, capsule for wide ones
+                    float d = Math.min(r.width(), r.height());
+                    float w = r.width() > r.height() * 1.3f ? r.width() : d;
+                    path.addRoundRect(new RectF(cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2),
+                            d / 2, d / 2, Path.Direction.CW);
+                    break;
+                }
+                case 4:
+                    path.moveTo(l, cy);
+                    path.lineTo(l + cut, t);
+                    path.lineTo(rt - cut, t);
+                    path.lineTo(rt, cy);
+                    path.lineTo(rt - cut, b);
+                    path.lineTo(l + cut, b);
+                    path.close();
+                    break;
+                case 5:
+                    path.moveTo(l + cut, t);
+                    path.lineTo(rt - cut, t);
+                    path.lineTo(rt, t + cut);
+                    path.lineTo(rt, b - cut);
+                    path.lineTo(rt - cut, b);
+                    path.lineTo(l + cut, b);
+                    path.lineTo(l, b - cut);
+                    path.lineTo(l, t + cut);
+                    path.close();
+                    break;
+                case 6: {
+                    float big = cut * 1.8f;
+                    path.addRoundRect(r, new float[]{big, big, 0, 0, big, big, 0, 0}, Path.Direction.CW);
+                    break;
+                }
+                case 7: {
+                    float top = Math.min(r.width(), r.height()) / 2, low = 4 * dp;
+                    path.addRoundRect(r, new float[]{top, top, top, top, low, low, low, low}, Path.Direction.CW);
+                    break;
+                }
+                case 9: {
+                    float lean = 4 * dp;
+                    path.moveTo(l + lean, t);
+                    path.lineTo(rt + lean / 2, t);
+                    path.lineTo(rt - lean, b);
+                    path.lineTo(l - lean / 2, b);
+                    path.close();
+                    break;
+                }
+                default:
+                    path.addRoundRect(r, radius, radius, Path.Direction.CW);
+            }
+        }
+
+        private void drawSticker(Canvas c, Key k) {
+            String id = k.code.substring(2);
+            Bitmap b = thumbs.get(id);
+            if (b == null) {
+                b = Stickers.render(getContext(), id, 220);
+                if (b == null) return;
+                thumbs.put(id, b);
+            }
+            float half = Math.min(k.r.width(), k.r.height()) / 2 - 2 * dp;
+            RectF dst = new RectF(k.r.centerX() - half, k.r.centerY() - half,
+                    k.r.centerX() + half, k.r.centerY() + half);
+            c.drawBitmap(b, null, dst, paint);
+        }
+
+        private void label(Canvas c, String s, RectF r, int color, int size) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color);
+            paint.setTypeface(font);
+            float wanted = size * dp * p.getInt("textSize", 100) / 100f;
+            paint.setTextSize(Math.min(wanted, r.height() * 0.75f));
+            paint.setTextScaleX(p.getInt("textWidth", 100) / 100f);
+            int thick = p.getInt("thickness", 0);
+            if (thick > 0) {
+                paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                paint.setStrokeWidth(thick * 0.2f * dp);
+            }
+            float w = paint.measureText(s);
+            if (w > r.width() * 0.9f) paint.setTextSize(paint.getTextSize() * r.width() * 0.9f / w);
+            c.drawText(s, r.centerX(), r.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
+            paint.setTextScaleX(1f);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        private static String altsFor(String s) {
+            switch (s) {
+                case "ا": return "أ إ آ ٱ";
+                case "ل": return "لا لأ لإ لآ";
+                case "ي": return "ئ ى";
+                case "ء": return "ئ ؤ أ";
+                case "ه": return "ة ﷲ";
+                case "ك": return "گ";
+                case "ب": return "پ";
+                case "ج": return "چ";
+                case "ف": return "ڤ";
+                case "e": return "é è ê";
+                case "a": return "à á â ä";
+                case "o": return "ô ö ó";
+                case "u": return "ù û ü";
+                case ".": return "؟ ! … ، ؛";
+                default: return null;
+            }
+        }
+
+        private Key keyAt(float x, float y) {
+            Key best = null;
+            float bestD = Float.MAX_VALUE;
+            for (List<Key> r : rows) {
+                for (Key k : r) {
+                    float dx = Math.max(Math.max(k.r.left - x, x - k.r.right), 0);
+                    float dy = Math.max(Math.max(k.r.top - y, y - k.r.bottom), 0);
+                    float d = dx * dx + dy * dy;
+                    if (d < bestD) { bestD = d; best = k; }
+                }
+            }
+            return best;
+        }
+
+        private void onLong() {
+            if (pressed == null || !pressed.code.startsWith("t:")) return;
+            String a = altsFor(pressed.code.substring(2));
+            if (a == null) return;
+            alts = a.split(" ");
+            altIndex = 0;
+            float w = Math.min(46 * dp * alts.length, getWidth());
+            float left = Math.max(0, Math.min(pressed.r.centerX() - w / 2, getWidth() - w));
+            float top = Math.max(0, pressed.r.top - pressed.r.height() - 8 * dp);
+            altBox.set(left, top, left + w, top + pressed.r.height());
+            invalidate();
+        }
+
+        private void cancelPress() {
+            removeCallbacks(longPress);
+            removeCallbacks(repeat);
+            pressed = null;
+            alts = null;
+            pointer = -1;
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            cancelPress();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            int i = e.getActionIndex();
+            if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+                // fast typing: commit the previous finger before starting the next
+                if (pressed != null) release();
+                pointer = e.getPointerId(i);
+                downX = e.getX(i);
+                consumed = false;
+                pressed = keyAt(e.getX(i), e.getY(i));
+                if (pressed == null) return true;
+                if (p.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (p.getBoolean("sound", false)) listener.onClick();
+                if (pressed.code.equals("c:delete")) {
+                    listener.onCommand("delete");
+                    consumed = true;
+                    postDelayed(repeat, 400);
+                } else {
+                    postDelayed(longPress, 350);
+                }
+            } else if (a == MotionEvent.ACTION_MOVE && pressed != null) {
+                int idx = e.findPointerIndex(pointer);
+                if (idx < 0) return true;
+                float x = e.getX(idx);
+                if (alts != null) {
+                    int n = (int) ((x - altBox.left) / (altBox.width() / alts.length));
+                    altIndex = Math.max(0, Math.min(n, alts.length - 1));
+                } else if (pressed.code.equals("t: ") && Math.abs(x - downX) > 18 * dp) {
+                    // swipe on space moves the cursor
+                    removeCallbacks(longPress);
+                    listener.onCommand(x > downX ? "right" : "left");
+                    downX = x;
+                    consumed = true;
+                }
+            } else if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP)
+                    && e.getPointerId(i) == pointer) {
+                release();
+            } else if (a == MotionEvent.ACTION_CANCEL) {
+                cancelPress();
+            }
+            invalidate();
+            return true;
+        }
+
+        private void release() {
+            Key k = pressed;
+            String alt = alts != null ? alts[altIndex] : null;
+            boolean skip = consumed;
+            cancelPress();
+            if (k == null || skip) return;
+            String value = k.code.substring(2);
+            if (alt != null) {
+                listener.onType(alt);
+            } else if (k.code.startsWith("s:")) {
+                listener.onSticker(value);
+            } else if (k.code.startsWith("g:")) {
+                tab = Integer.parseInt(value);
+                stickerPage = 0;
+                build();
+            } else if (k.code.startsWith("m:")) {
+                listener.onMacro(value);
+            } else if (k.code.startsWith("h:")) {
+                List<Clips.Item> clips = Clips.load(getContext());
+                int n = Integer.parseInt(value);
+                if (n < clips.size()) {
+                    listener.onMacroText(clips.get(n).text);
+                    page = 0;
+                    build();
+                }
+            } else if (k.code.startsWith("p:")) {
+                Clips.togglePin(getContext(), Integer.parseInt(value));
+                build();
+            } else if (k.code.startsWith("x:")) {
+                Clips.remove(getContext(), Integer.parseInt(value));
+                build();
+            } else if (k.code.startsWith("l:")) {
+                p.edit().putString(pickSource ? "from" : "to", value).apply();
+                build();
+            } else if (k.code.startsWith("d:")) {
+                p.edit().putInt("decor", Integer.parseInt(value)).apply();
+                page = 0;
+                build();
+            } else if (k.code.startsWith("f:")) {
+                listener.onFrame(Integer.parseInt(value));
+            } else if (k.code.startsWith("t:")) {
+                listener.onType(value);
+                if (shift) { shift = false; build(); }
+            } else {
+                switch (value) {
+                    case "shift": shift = !shift; break;
+                    case "lang": arabic = !arabic; page = 0; shift = false; break;
+                    case "sym": page = 1; break;
+                    case "more": page = 2; break;
+                    case "emoji": page = 3; break;
+                    case "letters": page = 0; break;
+                    case "stickers": page = 4; break;
+                    case "decor": page = 5; break;
+                    case "translator": page = 6; pickSource = false; break;
+                    case "pickFrom": pickSource = true; break;
+                    case "pickTo": pickSource = false; break;
+                    case "swap": {
+                        String from = p.getString("from", "ar"), to = p.getString("to", "en");
+                        p.edit().putString("from", to).putString("to", from).apply();
+                        break;
+                    }
+                    case "langPrev": langPage--; break;
+                    case "langNext": langPage++; break;
+                    case "blank": return;
+                    case "history": page = 7; clipPage = 0; break;
+                    case "clipPrev": clipPage--; break;
+                    case "clipNext": clipPage++; break;
+                    case "live": page = 0; build(); listener.onLive(); return;
+                    case "closeBar": listener.onCloseBar(); return;
+                    case "speak": listener.onSpeak(); return;
+                    case "translate": listener.onTranslate(); return;
+                    case "prev": stickerPage--; break;
+                    case "next": stickerPage++; break;
+                    case "none": return;
+                    case "voice": listener.onVoice(arabic); return;
+                    default: listener.onCommand(value); return;
+                }
+                build();
+            }
+        }
+    }
+
+    public static class NoorIme extends InputMethodService implements KeyboardView.Listener {
+        private KeyboardView view;
+        private SpeechRecognizer recognizer;
+
+        // live translation: what was typed (draft) and its translation shown as composing text
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final StringBuilder draft = new StringBuilder();
+        private String translatedFor = "";
+        private boolean composing;
+        private int seq;
+        private String incoming; // translation of copied text
+        private TextToSpeech tts;
+        private boolean ttsReady;
+        private final Runnable liveRun = () -> liveTranslate(false);
+        private final ClipboardManager.OnPrimaryClipChangedListener clipListener = this::clipChanged;
+
+        private boolean live() {
+            return Prefs.get(this).getBoolean("live", false) && !isPassword();
+        }
+
+        @Override public void onLive() {
+            boolean on = !Prefs.get(this).getBoolean("live", false);
+            if (!on) finishDraft();
+            Prefs.get(this).edit().putBoolean("live", on).apply();
+            incoming = null;
+            showBar();
+        }
+
+        @Override public void onCloseBar() {
+            if (incoming != null) {
+                incoming = null;
+                showBar();
+            } else if (Prefs.get(this).getBoolean("live", false)) {
+                onLive();
+            }
+        }
+
+        private void showBar() {
+            if (view == null) return;
+            SharedPreferences prefs = Prefs.get(this);
+            if (!live()) {
+                view.setBar(null);
+            } else if (incoming != null) {
+                view.setBar(incoming);
+            } else if (draft.length() > 0) {
+                String d = draft.toString();
+                view.setBar(d.length() > 90 ? "…" + d.substring(d.length() - 90) : d);
+            } else {
+                view.setBar("مباشر: " + Translate.name(prefs.getString("from", "ar"))
+                        + " ← " + Translate.name(prefs.getString("to", "en")));
+            }
+        }
+
+        private void draftChanged() {
+            incoming = null;
+            seq++;
+            handler.removeCallbacks(liveRun);
+            if (draft.length() == 0) {
+                InputConnection ic = getCurrentInputConnection();
+                composing = false;
+                translatedFor = "";
+                if (ic != null) {
+                    ic.setComposingText("", 1);
+                    ic.finishComposingText();
+                }
+            } else {
+                handler.postDelayed(liveRun, 450);
+            }
+            showBar();
+        }
+
+        private void liveTranslate(boolean thenFinish) {
+            SharedPreferences prefs = Prefs.get(this);
+            String text = draft.toString();
+            String from = prefs.getString("from", "ar"), to = prefs.getString("to", "en");
+            if (text.trim().isEmpty()) return;
+            int mine = ++seq;
+            Translate.Done done = result -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (mine != seq || ic == null) return; // the draft changed meanwhile
+                if (result == null) {
+                    toast("تعذرت الترجمة، تأكد من الإنترنت");
+                    return;
+                }
+                composing = true;
+                translatedFor = text;
+                ic.setComposingText(result, 1);
+                if (thenFinish) finishDraft();
+            };
+            if (from.equals(to)) done.done(text);
+            else Translate.run(text, from, to, done);
+        }
+
+        // keeps what is in the field; if nothing was translated yet, keeps the original
+        private void finishDraft() {
+            handler.removeCallbacks(liveRun);
+            seq++;
+            InputConnection ic = getCurrentInputConnection();
+            String d = draft.toString();
+            boolean shown = composing;
+            draft.setLength(0);
+            composing = false;
+            translatedFor = "";
+            if (ic != null && !d.isEmpty()) {
+                if (!shown) ic.commitText(d, 1);
+                else ic.finishComposingText();
+            }
+            showBar();
+        }
+
+        private void dropDraft() {
+            handler.removeCallbacks(liveRun);
+            seq++;
+            draft.setLength(0);
+            composing = false;
+            translatedFor = "";
+        }
+
+        @Override public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd,
+                int candStart, int candEnd) {
+            super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candStart, candEnd);
+            if (!composing) return;
+            if (candStart == -1 && candEnd == -1) {
+                dropDraft(); // the app cleared the field, for example after sending
+                showBar();
+            } else if (newStart != candEnd || newEnd != candEnd) {
+                finishDraft(); // the user moved the cursor
+            }
+        }
+
+        private void watchClipboard(boolean on) {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.removePrimaryClipChangedListener(clipListener);
+            if (on) cm.addPrimaryClipChangedListener(clipListener);
+        }
+
+        private void clipChanged() {
+            saveClip();
+            readClipboard();
+        }
+
+        // never stores items marked sensitive, or anything while in a password field
+        private void saveClip() {
+            if (!Prefs.get(this).getBoolean("history", true) || isPassword()) return;
+            CharSequence text = clipText();
+            if (text != null && text.length() <= 5000) Clips.add(this, text.toString());
+        }
+
+        private CharSequence clipText() {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData clip = cm == null ? null : cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            ClipDescription info = clip.getDescription();
+            if (info != null && info.getExtras() != null
+                    && info.getExtras().getBoolean("android.content.extra.IS_SENSITIVE")) return null;
+            CharSequence text = clip.getItemAt(0).getText();
+            return text == null || text.toString().trim().isEmpty() ? null : text;
+        }
+
+        // copied messages are translated the other way round; only while the keyboard is open
+        private void readClipboard() {
+            if (!live() || !isInputViewShown()) return;
+            CharSequence text = clipText();
+            if (text == null || text.length() > 2000) return;
+            SharedPreferences prefs = Prefs.get(this);
+            String from = prefs.getString("to", "en"), to = prefs.getString("from", "ar");
+            if (from.equals(to)) return;
+            Translate.run(text.toString(), from, to, result -> {
+                if (result == null || !live()) return;
+                incoming = result;
+                showBar();
+            });
+        }
+
+        // reads the translation aloud
+        @Override public void onSpeak() {
+            SharedPreferences prefs = Prefs.get(this);
+            String text = incoming;
+            String lang = prefs.getString("from", "ar");
+            if (text == null) {
+                InputConnection ic = getCurrentInputConnection();
+                CharSequence before = ic == null ? null : ic.getTextBeforeCursor(2000, 0);
+                text = before == null ? "" : before.toString();
+                lang = prefs.getString("to", "en");
+            }
+            if (text.trim().isEmpty() || isPassword()) return;
+            final String say = text, code = lang;
+            if (ttsReady) {
+                speak(say, code);
+            } else if (tts == null) {
+                tts = new TextToSpeech(this, status -> {
+                    ttsReady = status == TextToSpeech.SUCCESS;
+                    if (ttsReady) speak(say, code);
+                    else toast("القراءة الصوتية غير متوفرة");
+                });
+            }
+        }
+
+        private void speak(String text, String code) {
+            if (tts.setLanguage(new Locale(code)) < TextToSpeech.LANG_AVAILABLE) {
+                toast("لا يوجد صوت لهذه اللغة في هاتفك");
+                return;
+            }
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "miftah");
+        }
+        private boolean translating;
+        private int session; // changes whenever the text field changes
+
+        // translates the selection, or else the text before the cursor
+        @Override public void onTranslate() {
+            stopVoice();
+            finishDraft();
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null || translating) return;
+            if (isPassword()) {
+                toast("الترجمة متوقفة في حقول كلمة المرور");
+                return;
+            }
+            SharedPreferences prefs = Prefs.get(this);
+            String from = prefs.getString("from", "ar"), to = prefs.getString("to", "en");
+            CharSequence selected = ic.getSelectedText(0);
+            boolean hasSelection = selected != null && selected.length() > 0;
+            CharSequence source = hasSelection ? selected : ic.getTextBeforeCursor(2000, 0);
+            if (source == null || source.toString().trim().isEmpty()) {
+                toast("اكتب نصاً أولاً");
+                return;
+            }
+            if (from.equals(to)) {
+                toast("اختر لغتين مختلفتين");
+                return;
+            }
+            String text = source.toString();
+            int started = session;
+            translating = true;
+            toast("جاري الترجمة… أول مرة تحتاج إنترنت لتنزيل اللغة");
+            Translate.run(text, from, to, result -> {
+                translating = false;
+                InputConnection now = getCurrentInputConnection();
+                if (result == null) {
+                    toast("تعذرت الترجمة، تأكد من الإنترنت");
+                    return;
+                }
+                if (now == null || started != session) return;
+                // never overwrite text that changed while we were waiting
+                CharSequence current = hasSelection ? now.getSelectedText(0) : now.getTextBeforeCursor(2000, 0);
+                if (current == null || !text.equals(current.toString())) {
+                    toast("تغير النص، اضغط ترجم مرة أخرى");
+                    return;
+                }
+                now.beginBatchEdit();
+                if (!hasSelection) now.deleteSurroundingText(text.length(), 0);
+                now.commitText(result, 1);
+                now.endBatchEdit();
+            });
+        }
+
+        @Override public void onFinishInputView(boolean finishingInput) {
+            stopVoice();
+            finishDraft();
+            watchClipboard(false);
+            incoming = null;
+            if (tts != null) tts.stop();
+            session++;
+            super.onFinishInputView(finishingInput);
+        }
+
+        @Override public void onDestroy() {
+            watchClipboard(false);
+            handler.removeCallbacks(liveRun);
+            if (tts != null) tts.shutdown();
+            stopVoice();
+            super.onDestroy();
+        }
+
+        @Override public void onVoice(boolean arabic) {
+            if (recognizer != null) {
+                recognizer.stopListening(); // the final result still arrives
+                return;
+            }
+            if (isPassword()) {
+                toast("الصوت متوقف في حقول كلمة المرور");
+                return;
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                toast("اسمح بالميكروفون من الإعدادات");
+                onCommand("settings");
+                return;
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                toast("خدمة التعرف على الصوت غير متوفرة في هاتفك");
+                return;
+            }
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onPartialResults(Bundle b) {
+                    InputConnection ic = getCurrentInputConnection();
+                    String text = best(b);
+                    if (!live() && ic != null && text != null) ic.setComposingText(text, 1);
+                }
+                @Override public void onResults(Bundle b) {
+                    InputConnection ic = getCurrentInputConnection();
+                    String text = best(b);
+                    if (live()) {
+                        stopVoice();
+                        if (text != null) onText(text + " ");
+                        return;
+                    }
+                    if (ic != null && text != null) ic.commitText(text + " ", 1);
+                    stopVoice();
+                }
+                @Override public void onError(int error) {
+                    toast("لم أسمعك، حاول مرة أخرى");
+                    stopVoice();
+                }
+                @Override public void onReadyForSpeech(Bundle b) { }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onEvent(int type, Bundle b) { }
+            });
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, arabic ? "ar-IQ" : "en-US")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            recognizer.startListening(intent);
+            if (view != null) view.setListening(true);
+        }
+
+        private static String best(Bundle b) {
+            ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            return list == null || list.isEmpty() || list.get(0).isEmpty() ? null : list.get(0);
+        }
+
+        // keeps whatever was already written
+        private void stopVoice() {
+            if (recognizer == null) return;
+            SpeechRecognizer old = recognizer;
+            recognizer = null;
+            old.cancel();
+            old.destroy();
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null && draft.length() == 0) ic.finishComposingText();
+            if (view != null) view.setListening(false);
+        }
+
+        @Override public View onCreateInputView() {
+            view = new KeyboardView(this, this);
+            return view;
+        }
+
+        @Override public void onStartInputView(EditorInfo info, boolean restarting) {
+            super.onStartInputView(info, restarting);
+            if (!restarting) session++;
+            if (view != null) view.reload();
+            if (!restarting) dropDraft();
+            watchClipboard(true);
+            saveClip();
+            showBar();
+        }
+
+        @Override public boolean onEvaluateFullscreenMode() { return false; }
+
+        @Override public void onText(String s) {
+            if (live()) {
+                draft.append(s);
+                draftChanged();
+                return;
+            }
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.commitText(s, 1);
+        }
+
+        @Override public void onType(String s) {
+            stopVoice();
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            int mode = Prefs.get(this).getInt("decor", 0);
+            if (mode == 0 || isPassword() || live()) {
+                onText(s);
+                return;
+            }
+            onText(Decor.apply(mode, s, mode == 1 ? ic.getTextBeforeCursor(1, 0) : null));
+        }
+
+        private boolean isPassword() {
+            EditorInfo info = getCurrentInputEditorInfo();
+            if (info == null) return false;
+            int cls = info.inputType & InputType.TYPE_MASK_CLASS;
+            int var = info.inputType & InputType.TYPE_MASK_VARIATION;
+            return cls == InputType.TYPE_CLASS_TEXT && (var == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    || var == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD);
+        }
+
+        // wrap the selection, or insert an empty frame and step inside it
+        @Override public void onFrame(int index) {
+            finishDraft();
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            String[] f = Decor.FRAMES[index];
+            CharSequence selected = ic.getSelectedText(0);
+            if (selected != null && selected.length() > 0) {
+                ic.commitText(f[0] + selected + f[1], 1);
+                return;
+            }
+            ic.commitText(f[0] + f[1], 1);
+            for (int n = f[1].codePointCount(0, f[1].length()); n > 0; n--) {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT);
+            }
+        }
+
+        @Override public void onMacroText(String s) {
+            finishDraft();
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.commitText(s, 1);
+        }
+
+        @Override public void onMacro(String s) {
+            Date now = new Date();
+            onText(s.replace("{date}", new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now))
+                    .replace("{time}", new SimpleDateFormat("HH:mm", Locale.US).format(now)));
+        }
+
+        @Override public void onCommand(String cmd) {
+            InputConnection ic = getCurrentInputConnection();
+            if (cmd.equals("settings")) {
+                startActivity(new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            }
+            if (ic == null) return;
+            if (draft.length() > 0) {
+                if (cmd.equals("delete")) {
+                    draft.setLength(draft.offsetByCodePoints(draft.length(), -1));
+                    draftChanged();
+                    return;
+                }
+                if (cmd.equals("enter")) {
+                    // first Enter completes the translation, the next one sends
+                    handler.removeCallbacks(liveRun);
+                    if (composing && translatedFor.equals(draft.toString())) finishDraft();
+                    else liveTranslate(true);
+                    return;
+                }
+                finishDraft();
+            }
+            switch (cmd) {
+                case "delete": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); break;
+                case "left": sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT); break;
+                case "right": sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT); break;
+                case "all": ic.performContextMenuAction(android.R.id.selectAll); break;
+                case "copy": ic.performContextMenuAction(android.R.id.copy); break;
+                case "cut": ic.performContextMenuAction(android.R.id.cut); break;
+                case "paste": ic.performContextMenuAction(android.R.id.paste); break;
+                case "enter": enter(ic); break;
+                default: break;
+            }
+        }
+
+        private void enter(InputConnection ic) {
+            EditorInfo info = getCurrentInputEditorInfo();
+            int action = info == null ? 0 : info.imeOptions & EditorInfo.IME_MASK_ACTION;
+            boolean noAction = info == null || (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+            if (!noAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                ic.performEditorAction(action);
+            } else {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+            }
+        }
+
+        @Override public void onSticker(String id) {
+            finishDraft();
+            InputConnection ic = getCurrentInputConnection();
+            EditorInfo info = getCurrentInputEditorInfo();
+            if (ic == null || info == null) return;
+            boolean png = false, wa = false;
+            if (Build.VERSION.SDK_INT >= 25 && info.contentMimeTypes != null) {
+                for (String type : info.contentMimeTypes) {
+                    if (type.equals("image/webp.wasticker")) wa = true;
+                    if (ClipDescription.compareMimeTypes("image/png", type)) png = true;
+                }
+            }
+            Bitmap b = Stickers.render(this, id, 512);
+            if (b == null) return;
+            String name = "sticker-" + System.currentTimeMillis() + (wa ? ".webp" : ".png");
+            File dir = new File(getCacheDir(), "out");
+            dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) {
+                for (File f : old) {
+                    if (System.currentTimeMillis() - f.lastModified() > 3600000L) f.delete();
+                }
+            }
+            try (OutputStream out = new FileOutputStream(new File(dir, name))) {
+                b.compress(wa ? Bitmap.CompressFormat.WEBP : Bitmap.CompressFormat.PNG, wa ? 85 : 100, out);
+            } catch (IOException e) {
+                toast("تعذر تجهيز الملصق");
+                return;
+            }
+            Uri uri = Uri.parse("content://com.noor.keyboard.stickers/" + name);
+            if (Build.VERSION.SDK_INT >= 25 && (png || wa)) {
+                String mime = wa ? "image/webp.wasticker" : "image/png";
+                InputContentInfo content = new InputContentInfo(uri,
+                        new ClipDescription("sticker", new String[]{mime}), null);
+                if (ic.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return;
+            }
+            toast("هذا الحقل لا يقبل الملصقات");
+        }
+
+        private void toast(String s) {
+            Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        }
+
+        @Override public void onClick() {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD);
+        }
+    }
+
+    static final class Prefs {
+        static final String[] THEME_NAMES = {"ليلي RGB", "فاتح", "نيون", "محيط", "غروب",
+                "زجاجي", "بابل", "وردي", "زمردي", "ذهبي أسود",
+                "مجرة", "لافندر", "قهوة", "نعناع", "ياقوت", "سماء", "كرز", "رمال"};
+        // background top, key, special key, text, accent, background bottom, border (0 = none)
+        static final int[][] THEMES = {
+            {0xFF0E0F13, 0xFF23252D, 0xFF171920, 0xFFFFFFFF, 0xFF5B8CFF, 0xFF0E0F13, 0},
+            {0xFFE8EAF0, 0xFFFFFFFF, 0xFFCDD1DC, 0xFF17181C, 0xFF2962FF, 0xFFE8EAF0, 0},
+            {0xFF07020F, 0xFF12072A, 0xFF0C041C, 0xFFD9FFFA, 0xFF00897B, 0xFF07020F, 0xFF00F5D4},
+            {0xFF061A2B, 0xFF103A57, 0xFF0A2940, 0xFFE3F6FF, 0xFF33C6E8, 0xFF061A2B, 0},
+            {0xFF2B0F1E, 0xFF55203A, 0xFF3D162A, 0xFFFFF0E6, 0xFFFF8A4C, 0xFF5A2320, 0},
+            {0xFFCFE0FF, 0xD1FFFFFF, 0x80FFFFFF, 0xFF1C1E2B, 0xFF7A8CF0, 0xFFF3D9EE, 0},
+            {0xFF0B2A6F, 0xFF13408F, 0xFF082056, 0xFFFFE9A8, 0xFF9A7418, 0xFF0B2A6F, 0xFFD4A63A},
+            {0xFFFFD6E8, 0xFFFFFFFF, 0xFFFFB3D1, 0xFF5A1036, 0xFFE0457B, 0xFFFFEAF3, 0},
+            {0xFF04261E, 0xFF0B4A3A, 0xFF07362A, 0xFFE6FFF4, 0xFF1FA87A, 0xFF0A3D2F, 0},
+            {0xFF0A0A0A, 0xFF1A1A1A, 0xFF111111, 0xFFFFD877, 0xFF8C6B1F, 0xFF1C1608, 0xFFB8902F},
+            {0xFF120A2E, 0xB33A2A6E, 0xB3241A4A, 0xFFF1ECFF, 0xFF8E5CFF, 0xFF3B1560, 0},
+            {0xFFE9E0FF, 0xFFFFFFFF, 0xFFD3C4F5, 0xFF2E1A5C, 0xFF7E57C2, 0xFFF7F0FF, 0},
+            {0xFF2B1B12, 0xFF5A3D2B, 0xFF402A1D, 0xFFFFF1DE, 0xFFA8713F, 0xFF4A2F1F, 0},
+            {0xFFD8F5EA, 0xFFFFFFFF, 0xFFB5E8D5, 0xFF0E3B2E, 0xFF1F9D78, 0xFFF0FFF9, 0},
+            {0xFF2A0308, 0xFF6B0F1F, 0xFF480A15, 0xFFFFE8EA, 0xFFD32F4A, 0xFF4A0812, 0xFFE8788A},
+            {0xFF4A90E2, 0xE6FFFFFF, 0x99FFFFFF, 0xFF0B2545, 0xFF2F6FD0, 0xFFBDE3FF, 0},
+            {0xFFFF5F7E, 0xE6FFFFFF, 0x99FFFFFF, 0xFF5C0A1E, 0xFFC2184B, 0xFFFFB199, 0},
+            {0xFFE8D5B0, 0xFFFFF8EA, 0xFFD6BD8E, 0xFF4A3618, 0xFF9C7430, 0xFFF4E8CF, 0},
+        };
+        // preset applied when a theme is picked
+        static final boolean[] THEME_RGB = {true, false, false, false, false, false, false, false, false, false,
+                false, false, false, false, false, false, false, false};
+        static final int[] THEME_SHAPE = {0, 0, 2, 0, 0, 0, 0, 3, 5, 4,
+                0, 2, 8, 6, 5, 3, 7, 0};
+        static final int[] THEME_RADIUS = {9, 10, 21, 10, 10, 12, 6, 10, 10, 10,
+                12, 10, 10, 10, 10, 10, 10, 8};
+
+        static final String[] SHAPES = {"مستدير", "مربع", "كبسولة", "دائري", "سداسي", "مثمّن",
+                "ورقة شجر", "قوس", "ثلاثي الأبعاد", "مائل", "بدون خلفية"};
+
+        // system families; the entry after the last one is the imported font
+        static final String[] FAMILIES = {"sans-serif", "serif", "monospace", "casual", "cursive",
+                "sans-serif-condensed", "sans-serif-thin", "sans-serif-light", "sans-serif-medium",
+                "sans-serif-black", "serif-monospace", "sans-serif-smallcaps"};
+        static final String[] FONT_NAMES = {"افتراضي", "Serif", "Monospace", "Casual", "Cursive",
+                "Condensed", "رفيع جداً", "خفيف", "متوسط", "ثقيل", "آلة كاتبة", "Small caps", "خطي المستورد"};
+        static final String[] STYLES = {"عادي", "عريض", "مائل", "عريض مائل"};
+        static final String[] COLOR_NAMES = {"حسب الثيم", "أبيض", "أسود", "ذهبي", "أحمر", "وردي",
+                "بنفسجي", "أزرق", "سماوي", "أخضر", "برتقالي", "أصفر"};
+        static final int[] COLORS = {0, 0xFFFFFFFF, 0xFF000000, 0xFFFFC94D, 0xFFFF4D4D, 0xFFFF6FB5,
+                0xFFB388FF, 0xFF4D8DFF, 0xFF4DE1FF, 0xFF4CD97B, 0xFFFF9A3D, 0xFFFFEB3B};
+
+        static SharedPreferences get(Context c) {
+            return c.getSharedPreferences("noor", Context.MODE_PRIVATE);
+        }
+    }
+
+    public static class SettingsActivity extends Activity {
+        private LinearLayout box;
+        private SharedPreferences p;
+
+        @Override protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            p = Prefs.get(this);
+            box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+            box.setPadding(pad, pad, pad, pad);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFitsSystemWindows(true);
+            scroll.addView(box);
+            setContentView(scroll);
+
+            title("Miftah Pro");
+            button("١. تفعيل الكيبورد", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+            button("٢. اختيار الكيبورد", () ->
+                    ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker());
+            button("٣. السماح بالميكروفون (للكتابة بالصوت)", () ->
+                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 10));
+            field("اكتب هنا للتجربة", null, "");
+
+            title("ملصقاتي");
+            button("أضف ملصقات من صورك", () -> {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                startActivityForResult(pick, 1);
+            });
+            button("حذف كل ملصقاتي", () -> new AlertDialog.Builder(this)
+                    .setMessage("حذف كل الملصقات التي أضفتها؟")
+                    .setPositiveButton("حذف", (d, w) -> {
+                        File[] all = Stickers.dir(this).listFiles();
+                        if (all != null) for (File f : all) f.delete();
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show());
+
+            title("المظهر");
+            button("خلفية من الاستوديو", () -> {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("image/*");
+                startActivityForResult(pick, 2);
+            });
+            button("إزالة الخلفية", () -> {
+                new File(getFilesDir(), "background.jpg").delete();
+                Toast.makeText(this, "أزيلت الخلفية", Toast.LENGTH_SHORT).show();
+            });
+            slider("تعتيم الخلفية", "dim", 0, 80, 30);
+            slider("وضوح الأزرار فوق الصورة", "opacity", 20, 100, 70);
+            note("الثيم");
+            Spinner themes = new Spinner(this);
+            themes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Prefs.THEME_NAMES));
+            themes.setSelection(p.getInt("theme", 0));
+            themes.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                    // the listener also fires on open: only apply the preset on a real change
+                    if (pos == p.getInt("theme", 0)) return;
+                    p.edit().putInt("theme", pos)
+                            .putBoolean("rgb", Prefs.THEME_RGB[pos])
+                            .putInt("shape", Prefs.THEME_SHAPE[pos])
+                            .putInt("radius", Prefs.THEME_RADIUS[pos])
+                            .apply();
+                    recreate();
+                }
+                @Override public void onNothingSelected(AdapterView<?> a) { }
+            });
+            box.addView(themes);
+            note("خط الأزرار");
+            choose(Prefs.FONT_NAMES, "font", p.getInt("font", 0), null);
+            note("نمط الخط");
+            choose(Prefs.STYLES, "style", p.getInt("style", 0), null);
+            slider("حجم الخط (تصغير / تكبير)", "textSize", 60, 160, 100);
+            slider("عرض الحروف", "textWidth", 70, 140, 100);
+            slider("سماكة الخط", "thickness", 0, 10, 0);
+            note("لون الخط");
+            int color = p.getInt("textColor", 0), selected = 0;
+            for (int i = 0; i < Prefs.COLORS.length; i++) if (Prefs.COLORS[i] == color) selected = i;
+            choose(Prefs.COLOR_NAMES, "textColor", selected, Prefs.COLORS);
+            EditText hex = new EditText(this);
+            hex.setHint("أو لون خاص مثل ‎#FF8800");
+            box.addView(hex);
+            button("تطبيق اللون الخاص", () -> {
+                String value = hex.getText().toString().trim();
+                if (value.matches("#[0-9a-fA-F]{6}")) {
+                    p.edit().putInt("textColor", android.graphics.Color.parseColor(value)).apply();
+                    Toast.makeText(this, "تم", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "اكتب # وبعدها 6 خانات", Toast.LENGTH_SHORT).show();
+                }
+            });
+            button("استيراد خط (TTF أو OTF)", () -> {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("*/*");
+                startActivityForResult(pick, 3);
+            });
+            note("شكل الأزرار");
+            Spinner shapes = new Spinner(this);
+            shapes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Prefs.SHAPES));
+            shapes.setSelection(p.getInt("shape", 0));
+            shapes.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                    p.edit().putInt("shape", pos).apply();
+                }
+                @Override public void onNothingSelected(AdapterView<?> a) { }
+            });
+            box.addView(shapes);
+            toggle("إضاءة RGB متحركة", "rgb", true);
+            slider("سرعة الإضاءة", "speed", 0, 100, 40);
+            slider("ارتفاع الأزرار", "height", 40, 64, 50);
+            slider("استدارة الأزرار", "radius", 0, 22, 10);
+
+            title("الكتابة");
+            toggle("صف الأرقام", "numbers", true);
+            toggle("اهتزاز", "vibrate", true);
+            toggle("صوت المفاتيح", "sound", false);
+            field("الزر السريع بجانب المسافة", "quick", "،");
+
+            title("الحافظة");
+            toggle("حفظ النصوص المنسوخة", "history", true);
+            button("مسح الحافظة", () -> {
+                Clips.clear(this);
+                Toast.makeText(this, "تم المسح", Toast.LENGTH_SHORT).show();
+            });
+            title("الماكرو");
+            note("نص يُكتب بضغطة واحدة. استخدم {date} للتاريخ و {time} للوقت.");
+            for (int i = 0; i < 6; i++) {
+                field("ماكرو " + (i + 1), "macro" + i, i == 0 ? "السلام عليكم" : i == 1 ? "{date}" : "");
+            }
+            note("تظهر التغييرات عند فتح الكيبورد من جديد.");
+        }
+
+        @Override protected void onActivityResult(int request, int result, Intent data) {
+            super.onActivityResult(request, result, data);
+            if (result != RESULT_OK || data == null) return;
+            if (request == 2) {
+                boolean ok = data.getData() != null && saveBackground(data.getData());
+                Toast.makeText(this, ok ? "تم وضع الخلفية" : "تعذر فتح الصورة", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (request == 3) {
+                if (data.getData() != null && saveFont(data.getData())) {
+                    p.edit().putInt("font", Prefs.FAMILIES.length).apply();
+                    recreate();
+                } else {
+                    Toast.makeText(this, "هذا ليس ملف خط صالحاً", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            if (request != 1) return;
+            int added = 0;
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                    if (save(data.getClipData().getItemAt(i).getUri(), i)) added++;
+                }
+            } else if (data.getData() != null && save(data.getData(), 0)) {
+                added = 1;
+            }
+            Toast.makeText(this, "أضيف: " + added, Toast.LENGTH_SHORT).show();
+        }
+
+        private boolean saveBackground(Uri uri) {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(in, null, o);
+                }
+                o.inSampleSize = Math.max(1, Math.max(o.outWidth, o.outHeight) / 1200);
+                o.inJustDecodeBounds = false;
+                Bitmap src;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    src = BitmapFactory.decodeStream(in, null, o);
+                }
+                if (src == null) return false;
+                try (OutputStream os = new FileOutputStream(new File(getFilesDir(), "background.jpg"))) {
+                    return src.compress(Bitmap.CompressFormat.JPEG, 90, os);
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        private boolean saveFont(Uri uri) {
+            File temp = new File(getFilesDir(), "font.tmp");
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream os = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[8192];
+                int n, total = 0;
+                while ((n = in.read(buffer)) > 0) {
+                    total += n;
+                    if (total > 20_000_000) return false;
+                    os.write(buffer, 0, n);
+                }
+            } catch (Exception e) {
+                return false;
+            }
+            // accept only TrueType / OpenType headers
+            try (InputStream in = new java.io.FileInputStream(temp)) {
+                int head = new java.io.DataInputStream(in).readInt();
+                if (head != 0x00010000 && head != 0x4F54544F && head != 0x74727565) return false;
+            } catch (Exception e) {
+                return false;
+            }
+            return temp.renameTo(new File(getFilesDir(), "font.ttf"));
+        }
+
+        // fit the picture into a 512x512 transparent square
+        private boolean save(Uri uri, int index) {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(in, null, o);
+                }
+                o.inSampleSize = Math.max(1, Math.max(o.outWidth, o.outHeight) / 1024);
+                o.inJustDecodeBounds = false;
+                Bitmap src;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    src = BitmapFactory.decodeStream(in, null, o);
+                }
+                if (src == null) return false;
+                float scale = 512f / Math.max(src.getWidth(), src.getHeight());
+                float w = src.getWidth() * scale, h = src.getHeight() * scale;
+                Bitmap out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
+                new Canvas(out).drawBitmap(src, null,
+                        new RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2), null);
+                File file = new File(Stickers.dir(this), System.currentTimeMillis() + "-" + index + ".png");
+                try (OutputStream os = new FileOutputStream(file)) {
+                    return out.compress(Bitmap.CompressFormat.PNG, 100, os);
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        // saves the picked position, or values[position] when values are given
+        private void choose(String[] names, String key, int selected, int[] values) {
+            Spinner spinner = new Spinner(this);
+            spinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+            spinner.setSelection(selected);
+            spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                    // ignore the initial callback so a custom colour is not overwritten
+                    if (pos == selected && !a.isPressed() && a.getTag() == null) return;
+                    a.setTag(true);
+                    p.edit().putInt(key, values == null ? pos : values[pos]).apply();
+                }
+                @Override public void onNothingSelected(AdapterView<?> a) { }
+            });
+            box.addView(spinner);
+        }
+
+        private void title(String s) {
+            TextView t = note(s);
+            t.setTextSize(22);
+            t.setPadding(0, 40, 0, 16);
+        }
+
+        private TextView note(String s) {
+            TextView t = new TextView(this);
+            t.setText(s);
+            box.addView(t);
+            return t;
+        }
+
+        private void button(String s, Runnable action) {
+            Button b = new Button(this);
+            b.setText(s);
+            b.setOnClickListener(v -> action.run());
+            box.addView(b);
+        }
+
+        private void toggle(String label, String key, boolean def) {
+            Switch s = new Switch(this);
+            s.setText(label);
+            s.setChecked(p.getBoolean(key, def));
+            s.setOnCheckedChangeListener((v, on) -> p.edit().putBoolean(key, on).apply());
+            s.setPadding(0, 20, 0, 20);
+            box.addView(s);
+        }
+
+        private void slider(String label, String key, int min, int max, int def) {
+            note(label);
+            SeekBar s = new SeekBar(this);
+            s.setMax(max - min);
+            s.setProgress(p.getInt(key, def) - min);
+            s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
+                    if (user) p.edit().putInt(key, v + min).apply();
+                }
+                @Override public void onStartTrackingTouch(SeekBar b) { }
+                @Override public void onStopTrackingTouch(SeekBar b) { }
+            });
+            box.addView(s);
+        }
+
+        private void field(String hint, String key, String def) {
+            EditText e = new EditText(this);
+            e.setHint(hint);
+            if (key != null) {
+                e.setText(p.getString(key, def));
+                e.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                    @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                    @Override public void afterTextChanged(Editable s) {
+                        p.edit().putString(key, s.toString()).apply();
+                    }
+                });
+            }
+            box.addView(e);
+        }
+    }
+
+    /** Read-only access to the sticker being sent (cache/out only). */
+    public static class StickerProvider extends ContentProvider {
+        private File file(Uri uri) {
+            String name = uri.getLastPathSegment();
+            if (name == null || !name.matches("sticker-\\d+\\.(png|webp)")) return null;
+            return new File(new File(getContext().getCacheDir(), "out"), name);
+        }
+
+        @Override public boolean onCreate() { return true; }
+
+        @Override public String getType(Uri uri) {
+            return uri.toString().endsWith(".webp") ? "image/webp" : "image/png";
+        }
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            File f = file(uri);
+            if (f == null || !"r".equals(mode)) throw new FileNotFoundException();
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+
+        @Override public Cursor query(Uri uri, String[] proj, String s, String[] a, String o) {
+            File f = file(uri);
+            MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
+            if (f != null) c.addRow(new Object[]{f.getName(), f.length()});
+            return c;
+        }
+
+        @Override public Uri insert(Uri u, ContentValues v) { return null; }
+        @Override public int delete(Uri u, String s, String[] a) { return 0; }
+        @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+    }
+
+    /** Built-in stickers are drawn by code; user stickers are PNG files. */
+    static final class Stickers {
+        static final String[] TABS = {"تحيات", "حب", "مناسبات", "دعاء", "ردود", "مزاج", "صوري"};
+        private static final String[][] ITEMS = {
+            {"👋|السلام عليكم", "🤝|وعليكم السلام", "☀️|صباح الخير", "🌙|مساء الخير", "😴|تصبح على خير", "🌸|صباح الورد",
+             "😊|هلا والله", "🚗|في الطريق", "✨|شلونك؟", "👋|مع السلامة", "🌹|أهلاً وسهلاً", "☕|قهوة الصباح"},
+            {"❤️|أحبك", "🥰|اشتقت لك", "🌹|يا غالي", "💐|لعيونك", "💖|أنت بالقلب", "🤗|حضن كبير",
+             "😘|بوسة", "💞|الله يخليك لي", "🌷|يا ورد"},
+            {"🎉|كل عام وأنتم بخير", "🌙|رمضان كريم", "🕌|عيد مبارك", "🎂|عيد ميلاد سعيد", "🎓|مبروك النجاح", "💍|ألف مبروك",
+             "🎆|سنة سعيدة 2027", "👶|مبروك المولود", "🕋|حج مبرور"},
+            {"🤲|الحمد لله", "✨|ما شاء الله", "🤲|جزاك الله خيراً", "🕌|جمعة مباركة", "🌿|الله يشفيك", "🤍|الله يرحمه",
+             "📿|سبحان الله", "🤲|آمين", "🌟|بالتوفيق"},
+            {"👍|تمام", "✅|صار", "🙏|شكراً", "😌|على راسي", "🤔|خليني أفكر", "😅|آسف",
+             "👌|ممتاز", "🚫|لا أبداً", "⏳|دقيقة وأرجع", "😮|معقولة؟", "💪|كفو", "👏|أحسنت"},
+            {"😂|متت ضحك", "😭|ليش هيچ", "😎|ولا يهمك", "🥱|نعسان", "🍔|جوعان", "😡|معصب",
+             "🥳|فرحان", "🤯|راسي انفجر", "🫠|حر موت"},
+        };
+        private static final int[][] COLORS = {
+            {0xFFFF6A88, 0xFFFF99AC}, {0xFF4776E6, 0xFF8E54E9}, {0xFF11998E, 0xFF38EF7D},
+            {0xFFF7971E, 0xFFFFD200}, {0xFF0F2027, 0xFF2C7DA0}, {0xFFEE0979, 0xFFFF6A00},
+        };
+
+        static File dir(Context c) {
+            File d = new File(c.getFilesDir(), "stickers");
+            d.mkdirs();
+            return d;
+        }
+
+        /** Ids: "tab:index" for built-in, "f:name" for user files. */
+        static List<String> list(Context c, int tab) {
+            List<String> out = new ArrayList<>();
+            if (tab < ITEMS.length) {
+                for (int i = 0; i < ITEMS[tab].length; i++) out.add(tab + ":" + i);
+            } else {
+                String[] names = dir(c).list();
+                if (names != null) {
+                    Arrays.sort(names);
+                    for (String n : names) out.add("f:" + n);
+                }
+            }
+            return out;
+        }
+
+        static Bitmap render(Context c, String id, int size) {
+            if (id.startsWith("f:")) {
+                Bitmap b = BitmapFactory.decodeFile(new File(dir(c), id.substring(2)).getPath());
+                return b == null ? null : Bitmap.createScaledBitmap(b, size, size, true);
+            }
+            String[] parts = id.split(":");
+            int tab = Integer.parseInt(parts[0]), i = Integer.parseInt(parts[1]);
+            String[] item = ITEMS[tab][i].split("\\|");
+
+            Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(b);
+            cv.scale(size / 512f, size / 512f);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            int[] col = COLORS[(tab + i) % COLORS.length];
+            Path shape = shape((tab + i) % 3);
+            p.setShader(new LinearGradient(0, 0, 512, 512, col[0], col[1], Shader.TileMode.CLAMP));
+            p.setShadowLayer(14, 0, 8, 0x55000000);
+            cv.drawPath(shape, p);
+            p.clearShadowLayer();
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(16);
+            p.setColor(0xFFFFFFFF);
+            cv.drawPath(shape, p);
+
+            p.setStyle(Paint.Style.FILL);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(170);
+            cv.drawText(item[0], 256, 250, p);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(64);
+            float w = p.measureText(item[1]);
+            if (w > 370) p.setTextSize(64 * 370 / w);
+            p.setShadowLayer(8, 0, 3, 0xAA000000);
+            cv.drawText(item[1], 256, 370, p);
+            return b;
+        }
+
+        private static Path shape(int kind) {
+            Path path = new Path();
+            if (kind == 0) {
+                path.addCircle(256, 256, 236, Path.Direction.CW);
+            } else if (kind == 1) {
+                path.addRoundRect(new RectF(28, 40, 484, 472), 110, 110, Path.Direction.CW);
+            } else {
+                for (int i = 0; i < 32; i++) {
+                    double a = Math.PI * i / 16;
+                    float r = i % 2 == 0 ? 244 : 222;
+                    float x = 256 + r * (float) Math.cos(a), y = 256 + r * (float) Math.sin(a);
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+            }
+            return path;
+        }
+    }
+
+    /** On-device translation: the text stays on the phone, only language models are downloaded. */
+    static final class Translate {
+        interface Done {
+            void done(String result); // null on failure
+        }
+
+        static List<String> languages() {
+            List<String> list = new ArrayList<>(TranslateLanguage.getAllLanguages());
+            list.sort((a, b) -> name(a).compareTo(name(b)));
+            return list;
+        }
+
+        static String name(String code) {
+            return new Locale(code).getDisplayLanguage(new Locale("ar"));
+        }
+
+        // one client is reused, so live translation does not reload the model on every letter
+        private static Translator client;
+        private static String pair = "";
+
+        static void run(String text, String from, String to, Done done) {
+            if (!pair.equals(from + ">" + to)) {
+                if (client != null) client.close();
+                client = Translation.getClient(new TranslatorOptions.Builder()
+                        .setSourceLanguage(from).setTargetLanguage(to).build());
+                pair = from + ">" + to;
+            }
+            final Translator t = client;
+            t.downloadModelIfNeeded(new DownloadConditions.Builder().build())
+                    .addOnSuccessListener(v -> t.translate(text)
+                            .addOnSuccessListener(done::done)
+                            .addOnFailureListener(e -> done.done(null)))
+                    .addOnFailureListener(e -> done.done(null));
+        }
+    }
+}
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Create small support files
+        run: |
+          mkdir -p res/xml
+          echo '<input-method xmlns:android="http://schemas.android.com/apk/res/android" android:settingsActivity="com.noor.keyboard.Miftah$SettingsActivity" />' > res/xml/method.xml
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n' > gradle.properties
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: MiftahPro-apk, path: build/outputs/apk/debug/*.apk }
