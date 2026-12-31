@@ -11,14 +11,23 @@ android {
         applicationId 'com.noor.keyboard'
         minSdk 24
         targetSdk 34
-        versionCode 12
-        versionName '2.1'
+        versionCode 17
+        versionName '2.6'
+    }
+    signingConfigs {
+        fixed {
+            storeFile file('signing.p12')
+            storeType 'pkcs12'
+            storePassword 'miftahpro'
+            keyAlias 'miftah'
+            keyPassword 'miftahpro'
+        }
     }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
-            signingConfig signingConfigs.debug
+            signingConfig file('signing.p12').exists() ? signingConfigs.fixed : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
         }
     }
