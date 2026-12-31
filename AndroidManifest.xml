@@ -6,8 +6,8 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
-    <application android:allowBackup="false" android:label="Miftah Pro" android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+    <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Miftah Pro" android:icon="@drawable/ic_launcher" android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".Miftah$SettingsActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
