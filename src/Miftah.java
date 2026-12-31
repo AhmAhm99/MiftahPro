@@ -26,7 +26,8 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.inputmethodservice.InputMethodService;
-import android.media.AudioManager;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -36,6 +37,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -47,6 +50,7 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.Base64;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -77,6 +81,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,6 +91,11 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -103,7 +115,8 @@ public final class Miftah {
         static List<Item> load(Context c) {
             List<Item> list = new ArrayList<>();
             try {
-                JSONArray a = new JSONArray(Prefs.get(c).getString("clips", "[]"));
+                String plain = Vault.open(Prefs.get(c).getString("clips", ""));
+                JSONArray a = new JSONArray(plain == null ? "[]" : plain);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.getJSONObject(i);
                     list.add(new Item(o.getString("t"), o.optBoolean("p")));
@@ -125,20 +138,31 @@ public final class Miftah {
                     }
                 }
             }
-            Prefs.get(c).edit().putString("clips", a.toString()).apply();
+            String sealed = Vault.seal(a.toString());
+            if (sealed != null) Prefs.get(c).edit().putString("clips", sealed).apply();
+        }
+
+        private static String digest(String text) {
+            try {
+                byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes("UTF-8"));
+                return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         static void add(Context c, String text) {
             SharedPreferences p = Prefs.get(c);
             // the same clipboard content is offered again each time the keyboard opens
-            if (text.equals(p.getString("lastClip", ""))) return;
+            String mark = digest(text);
+            if (mark.equals(p.getString("lastClip", ""))) return;
             List<Item> list = load(c);
             boolean pinned = false;
             for (int i = list.size() - 1; i >= 0; i--) {
                 if (list.get(i).text.equals(text)) pinned |= list.remove(i).pinned;
             }
             list.add(0, new Item(text, pinned));
-            p.edit().putString("lastClip", text).apply();
+            p.edit().putString("lastClip", mark).apply();
             save(c, list);
         }
 
@@ -164,11 +188,26 @@ public final class Miftah {
     /** Text decoration applied while typing, plus frames around text. */
     static final class Decor {
         static final String[] NAMES = {"عادي", "تطـويل", "تَشكِيلُ", "خط سفلي", "مشطوب",
-                "Bold", "Sans", "Script", "Fraktur", "Mono", "Circle", "Wide", "Square"};
+                "Bold", "Sans", "Script", "Fraktur", "Mono", "Circle", "Wide", "Square",
+                "Italic", "Sans Italic", "Black ●", "Black ■", "Small", "Flip",
+                "قلوب", "نجوم", "تاج", "موج", "نقاط", "خط علوي", "خطين", "مد", "دوائر", "أقواس", "همزات", "ورد", "مربعات"};
+        // combining marks added after each letter, for the styles from index 19 on
+        private static final String[] MARKS = {"\u0651\u064E", "\u06ED\u0670", "\u065B", "\u06E4", "\u06EC",
+                "\u0305", "\u0333", "\u0653", "\u06DF", "\u0654", "\u0655", "\u06E2", "\u20DE"};
         static final String[][] FRAMES = {
-            {"꧁", "꧂"}, {"『", "』"}, {"★彡 ", " 彡★"}, {"•°¯`• ", " •´¯°•"},
-            {"﴾ ", " ﴿"}, {"✿ ", " ✿"}, {"♡ ", " ♡"}, {"⟦", "⟧"},
+            {"꧁", "꧂"}, {"꧁༺ ", " ༻꧂"}, {"『", "』"}, {"【", "】"}, {"《", "》"}, {"★彡 ", " 彡★"},
+            {"•°¯`• ", " •´¯°•"}, {"﴾ ", " ﴿"}, {"✿ ", " ✿"}, {"❀ ", " ❀"}, {"♡ ", " ♡"}, {"💖 ", " 💖"},
+            {"🌹 ", " 🌹"}, {"✨ ", " ✨"}, {"🔥 ", " 🔥"}, {"👑 ", " 👑"}, {"⟦", "⟧"}, {"⫷ ", " ⫸"},
+            {"▁ ▂ ▄ ", " ▄ ▂ ▁"}, {"◥◣ ", " ◢◤"}, {"➳ ", " ➳"}, {"༄ ", " ࿐"}, {"『🖤 ", " 🖤』"},
+            {"≪ ", " ≫"}, {"⊱✿ ", " ✿⊰"}, {"🕊️ ", " 🕊️"}, {"🌙 ", " 🌙"}, {"☆ﾟ.*･ ", " ･*.ﾟ☆"},
         };
+        private static final String SMALL = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
+        private static final String FLIP = "ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz";
+
+        static boolean arabicStyle(int mode) {
+            return mode < 5 || mode >= 19;
+        }
+
         // letters that join to the following letter
         private static final String JOINING = "بتثجحخسشصضطظعغفقكلمنهيئ";
         private static int turn;
@@ -177,6 +216,11 @@ public final class Miftah {
             if (ch.length() != 1) return ch;
             char c = ch.charAt(0);
             boolean arabic = c >= 0x0621 && c <= 0x064A;
+            char lower = Character.toLowerCase(c);
+            boolean latin = lower >= 'a' && lower <= 'z';
+            if (mode >= 19) {
+                return c == ' ' || mode - 19 >= MARKS.length ? ch : ch + MARKS[mode - 19];
+            }
             switch (mode) {
                 case 1: {
                     if (!arabic || c == 'ء' || before == null || before.length() == 0) return ch;
@@ -197,6 +241,12 @@ public final class Miftah {
                 case 10: return math(c, 0x24B6, 0x24D0, 0);
                 case 11: return math(c, 0xFF21, 0xFF41, 0xFF10);
                 case 12: return math(c, 0x1F130, 0x1F130, 0);
+                case 13: return c == 'h' ? "\u210E" : math(c, 0x1D434, 0x1D44E, 0);
+                case 14: return math(c, 0x1D63C, 0x1D656, 0);
+                case 15: return math(c, 0x1F150, 0x1F150, 0);
+                case 16: return math(c, 0x1F170, 0x1F170, 0);
+                case 17: return latin ? String.valueOf(SMALL.charAt(lower - 'a')) : ch;
+                case 18: return latin ? String.valueOf(FLIP.charAt(lower - 'a')) : ch;
                 default: return ch;
             }
         }
@@ -207,6 +257,22 @@ public final class Miftah {
             else if (c >= 'a' && c <= 'z') point = lower + c - 'a';
             else if (c >= '0' && c <= '9' && digit != 0) point = digit + c - '0';
             return new String(Character.toChars(point));
+        }
+    }
+
+    static final class Emojis {
+        static final String[] TABS = {"😀", "👋", "❤️", "🐱", "🍔", "⚽"};
+        private static final String[] SETS = {
+            "😀 😁 😂 😃 😄 😅 😆 😇 😈 😉 😊 😋 😌 😍 😎 😏 😐 😑 😒 😓 😔 😕 😖 😗 😘 😙 😚 😛 😜 😝 😞 😟 😠 😡 😢 😣 😤 😥 😦 😧 😨 😩 😪 😫 😬 😭 😮 😯 😰 😱 😲 😳 😴 😵 😶 😷 🙁 🙂 🙃 🙄 🤐 🤑 🤒 🤓 🤔 🤕 🤖 🤗 🤠 🤡 🤢 🤣 🤤 🤥 🤧 🤨 🤩 🤪 🤫 🤬 🤭 🤮 🤯 🥰 🥱 🥲 🥳 🥴 🥵 🥶 🥲 🥳 🥺 🫠 🫡 🫢 🫣 🫥 🫨 💀 👻 👽 🤖 💩",
+            "👆 👇 👈 👉 👊 👋 👌 👍 👎 👏 👐 🤘 🤙 🤚 🤛 🤜 🤝 🤞 🤟 👋 ✋ ✌️ ✊ 💪 🙏 ✍️ 💅 🤳 🤲 🫶 🫰 🫵 🫱 🫲 👂 👃 👀 👅 👄 🧠 🫀 🦷 👦 👧 👨 👩 👪 👫 👬 👭 👮 👯 👰 👱 👲 👳 👴 👵 👶 👷 👸 🤵 👰 🤰 🤱 🙇 💁 🙅 🙆 🙋 🤦 🤷 🚶 🏃 💃 🕺",
+            "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❣️ 💓 💔 💕 💖 💗 💘 💙 💚 💛 💜 💝 💞 💟 💋 💌 💍 💎 🌹 🥀 🌷 🌸 💐 🌺 🌻 🌼 ✨ ⭐ 🌟 💫 🔥 💥 🎉 🎊 🎈 🎁 🎀 🏆 🥇 👑 💯 ✅ ❌ ❓ ❗",
+            "🐀 🐁 🐂 🐃 🐄 🐅 🐆 🐇 🐈 🐉 🐊 🐋 🐌 🐍 🐎 🐏 🐐 🐑 🐒 🐓 🐔 🐕 🐖 🐗 🐘 🐙 🐚 🐛 🐜 🐝 🐞 🐟 🐠 🐡 🐢 🐣 🐤 🐥 🐦 🐧 🐨 🐩 🐪 🐫 🐬 🐭 🐮 🐯 🐰 🐱 🐲 🐳 🐴 🐵 🐶 🐷 🐸 🐹 🐺 🐻 🐼 🦀 🦁 🦂 🦃 🦄 🦅 🦆 🦇 🦈 🦉 🦊 🦋 🦌 🦍 🦎 🦏 🦐 🦑 🦒 🦓 🦔 🦕 🦖 🦗 🦘 🦙 🦚 🦛 🦜 🦝 🦞 🦟 🦠 🦡 🦢 🌰 🌱 🌲 🌳 🌴 🌵 🌙 ☀️ ⛅ 🌧️ ⛈️ ❄️ ☃️ 🌈 🌊 🌍",
+            "🍅 🍆 🍇 🍈 🍉 🍊 🍋 🍌 🍍 🍎 🍏 🍐 🍑 🍒 🍓 🍔 🍕 🍖 🍗 🍘 🍙 🍚 🍛 🍜 🍝 🍞 🍟 🍠 🍡 🍢 🍣 🍤 🍥 🍦 🍧 🍨 🍩 🍪 🍫 🍬 🍭 🍮 🍯 🍰 🍱 🍲 🍳 🍴 🍵 🍶 🍷 🍸 🍹 🍺 🍻 🍼 🥐 🥑 🥒 🥓 🥔 🥕 🥖 🥗 🥘 🥙 🥚 🥛 🥜 🥝 🥞 🥟 🥠 🥡 🥢 🥣 🥤 🥥 🥦 🥧 🥨 🥩 🥪 🥫 🍓 🍒 🍑 🥭 🍍 🥝 🍉 🍇 🍌 🍋 🍊 🍎 🍏 🍐 ☕ 🧃 🧋 🧉",
+            "⚽ 🏀 🏈 ⚾ 🎾 🏐 🎱 🏓 🏸 🥊 🥋 ⛳ 🎣 🎮 🎲 ♟️ 🎯 🎳 🎨 🎬 🎤 🎧 🎸 🎹 🥁 🎺 🚀 🚁 🚂 🚃 🚄 🚅 🚆 🚇 🚈 🚉 🚊 🚋 🚌 🚍 🚎 🚏 🚐 🚑 🚒 🚓 🚔 🚕 🚖 🚗 🚘 🚙 🚚 🚛 🚜 🚝 🚞 🚟 🚠 🚡 🚢 ✈️ 🚁 🏠 🏡 🏢 🏥 🏫 🕌 🕋 ⛪ 🏰 🗼 📱 💻 ⌚ 📷 💡 📚 ✏️ 📌 🔑 🔒 💰 💳 🛒 ⏰ ⏳",
+        };
+
+        static String[] list(int tab) {
+            return SETS[tab].split(" ");
         }
     }
 
@@ -223,7 +289,6 @@ public final class Miftah {
             void onMacroText(String s);
             void onMacro(String s);
             void onCommand(String cmd);
-            void onClick();
             void onSticker(String id);
         }
 
@@ -257,7 +322,8 @@ public final class Miftah {
             cancelPress();
             build();
         }
-        private int langPage, clipPage;
+        private int langPage, clipPage, emojiTab, emojiPage, decorPage;
+        private Sounds sounds;
         private boolean pickSource; // which side the language grid changes
 
         void setListening(boolean on) {
@@ -287,8 +353,13 @@ public final class Miftah {
         KeyboardView(Context c, Listener l) {
             super(c);
             listener = l;
+            sounds = new Sounds(c);
             dp = c.getResources().getDisplayMetrics().density;
             reload();
+        }
+
+        void releaseSounds() {
+            sounds.release();
         }
 
         void reload() {
@@ -333,27 +404,31 @@ public final class Miftah {
                 strip.add(cmd("🔊", "speak", 1));
                 rows.add(strip);
             }
-            List<Key> tools = new ArrayList<>();
-            tools.add(cmd("⚙", "settings", 1));
-            tools.add(cmd(listening ? "⏹ أسمعك" : "🎤", "voice", listening ? 2 : 1));
-            tools.add(cmd("ترجمة", "translator", 1.3f));
-            tools.add(cmd("حافظة", "history", 1.3f));
-            tools.add(cmd("الكل", "all", 1));
-            tools.add(cmd("نسخ", "copy", 1));
-            tools.add(cmd("قص", "cut", 1));
-            tools.add(cmd("لصق", "paste", 1));
-            tools.add(cmd("◀", "left", 1));
-            tools.add(cmd("▶", "right", 1));
-            rows.add(tools);
-
-            List<Key> macros = new ArrayList<>();
-            for (int i = 0; i < 6; i++) {
-                String m = p.getString("macro" + i, i == 0 ? "السلام عليكم" : i == 1 ? "{date}" : "");
-                if (m.isEmpty()) continue;
-                String label = m.length() > 9 ? m.substring(0, 8) + "…" : m;
-                macros.add(new Key(label, "m:" + m, 1, true));
+            if (page >= 3) {
+                // no toolbar
+            } else if (p.getBoolean("tools", true)) {
+                List<Key> tools = new ArrayList<>();
+                tools.add(cmd("▲", "hideTools", 1));
+                tools.add(cmd("⚙", "settings", 1));
+                tools.add(cmd(listening ? "⏹ أسمعك" : "🎤", "voice", listening ? 2 : 1));
+                tools.add(cmd("ترجمة", "translator", 1.4f));
+                tools.add(cmd("حافظة", "history", 1.4f));
+                tools.add(cmd("ملصق", "stickers", 1.3f));
+                tools.add(cmd("زخرفة", "decor", 1.4f));
+                rows.add(tools);
+                List<Key> edit = new ArrayList<>();
+                edit.add(cmd("الكل", "all", 1));
+                edit.add(cmd("نسخ", "copy", 1));
+                edit.add(cmd("قص", "cut", 1));
+                edit.add(cmd("لصق", "paste", 1));
+                edit.add(cmd("◀", "left", 1));
+                edit.add(cmd("▶", "right", 1));
+                rows.add(edit);
+            } else {
+                List<Key> handle = new ArrayList<>();
+                handle.add(cmd("▼ إظهار القائمة", "showTools", 1));
+                rows.add(handle);
             }
-            if (!macros.isEmpty()) rows.add(macros);
 
             if (page < 3 && p.getBoolean("numbers", true)) row("1 2 3 4 5 6 7 8 9 0");
 
@@ -422,17 +497,30 @@ public final class Miftah {
                 last.add(cmd("Google Translate · " + (langPage + 1) + "/" + pages, "none", 1));
             } else if (page == 5) {
                 int mode = p.getInt("decor", 0);
-                last = null;
-                for (int i = 0; i < Decor.NAMES.length; i++) {
-                    if (i % 4 == 0) { last = new ArrayList<>(); rows.add(last); }
-                    String sample = i < 5 ? Decor.NAMES[i] : Decor.apply(i, "A", null) + Decor.apply(i, "b", null)
-                            + " " + Decor.NAMES[i];
-                    last.add(new Key(sample, "d:" + i, 1, i != mode));
+                int styles = Decor.NAMES.length, total = styles + Decor.FRAMES.length;
+                int pages = (total + 11) / 12;
+                decorPage = (decorPage + pages) % pages;
+                for (int i = 0; i < 12; i++) {
+                    if (i % 3 == 0) rows.add(new ArrayList<>());
+                    int n = decorPage * 12 + i;
+                    Key key;
+                    if (n < styles) {
+                        String sample = Decor.arabicStyle(n) ? Decor.NAMES[n]
+                                : Decor.apply(n, "A", null) + Decor.apply(n, "b", null) + " " + Decor.NAMES[n];
+                        key = new Key(sample, "d:" + n, 1, n != mode);
+                    } else if (n < total) {
+                        String[] f = Decor.FRAMES[n - styles];
+                        key = new Key(f[0].trim() + " " + f[1].trim(), "f:" + (n - styles), 1, false);
+                    } else {
+                        key = new Key("", "c:none", 1, true);
+                    }
+                    rows.get(rows.size() - 1).add(key);
                 }
-                for (int i = 0; i < Decor.FRAMES.length; i++) {
-                    if (i % 4 == 0) { last = new ArrayList<>(); rows.add(last); }
-                    last.add(new Key(Decor.FRAMES[i][0].trim() + " " + Decor.FRAMES[i][1].trim(), "f:" + i, 1, false));
-                }
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("‹", "decorPrev", 2));
+                last.add(cmd((decorPage + 1) + " / " + pages, "none", 1));
+                last.add(cmd("›", "decorNext", 2));
             } else if (page == 4) {
                 List<Key> tabs = new ArrayList<>();
                 for (int i = 0; i < Stickers.TABS.length; i++) {
@@ -457,10 +545,24 @@ public final class Miftah {
                 last.add(cmd((stickerPage + 1) + " / " + pages, "none", 1));
                 last.add(cmd("التالي ›", "next", 2));
             } else if (page == 3) {
-                row("😀 😂 🤣 😊 😍 😘 😎 🤔");
-                row("😢 😭 😡 😴 🤯 🥳 😇 🙄");
-                row("👍 👎 👏 🙏 💪 👌 ✌️ 🤝");
-                last = row("❤️ 💔 🔥 ✨ 🌹 🎉 ✅");
+                List<Key> tabs = new ArrayList<>();
+                for (int i = 0; i < Emojis.TABS.length; i++) {
+                    tabs.add(new Key(Emojis.TABS[i], "e:" + i, 1, i != emojiTab));
+                }
+                rows.add(tabs);
+                String[] all = Emojis.list(emojiTab);
+                int pages = Math.max(1, (all.length + 31) / 32);
+                emojiPage = (emojiPage + pages) % pages;
+                for (int i = 0; i < 32; i++) {
+                    if (i % 8 == 0) rows.add(new ArrayList<>());
+                    int n = emojiPage * 32 + i;
+                    rows.get(rows.size() - 1).add(n < all.length ? text(all[n]) : new Key("", "c:none", 1, false));
+                }
+                last = new ArrayList<>();
+                rows.add(last);
+                last.add(cmd("‹", "emojiPrev", 2));
+                last.add(cmd((emojiPage + 1) + " / " + pages, "none", 1));
+                last.add(cmd("›", "emojiNext", 2));
             } else if (arabic) {
                 row("ض ص ث ق ف غ ع ه خ ح ج");
                 row("ش س ي ب ل ا ت ن م ك ط");
@@ -471,18 +573,16 @@ public final class Miftah {
                 last = row("z x c v b n m");
                 last.add(0, cmd(shift ? "⬆" : "⇧", "shift", 1.5f));
             }
-            if (page != 4 && page != 6 && page != 7) last.add(cmd("⌫", "delete", 1.5f));
+            if (page < 3) last.add(cmd("⌫", "delete", 1.5f));
 
             List<Key> bottom = new ArrayList<>();
             bottom.add(cmd(page == 0 ? "؟123" : arabic ? "أبج" : "ABC", page == 0 ? "sym" : "letters", 1.5f));
             bottom.add(cmd("🌐", "lang", 1));
-            bottom.add(cmd("☺", "emoji", 1));
-            bottom.add(cmd("ملصق", "stickers", 1.3f));
-            bottom.add(cmd("زخرفة", "decor", 1.4f));
             String quick = p.getString("quick", "،");
-            if (!quick.isEmpty()) bottom.add(text(quick));
+            bottom.add(text(quick.isEmpty() ? "،" : quick));
             bottom.add(new Key(arabic ? "العربية" : "English", "t: ", 4, false));
             bottom.add(text("."));
+            bottom.add(cmd("☺", "emoji", 1));
             bottom.add(cmd("⏎", "enter", 1.5f));
             rows.add(bottom);
             requestLayout();
@@ -497,6 +597,8 @@ public final class Miftah {
         // sticker rows are taller than key rows
         private static float tall(List<Key> r) {
             String c = r.get(0).code;
+            if (c.equals("c:showTools")) return 0.6f;
+            if (c.equals("c:hideTools") || c.equals("c:all")) return 0.75f;
             if (r.size() > 1 && (r.get(1).code.equals("b:") || r.get(1).code.startsWith("h:"))) return 1.5f;
             return c.startsWith("s:") || c.equals("c:blank") ? 1.8f : 1f;
         }
@@ -798,7 +900,10 @@ public final class Miftah {
                 pressed = keyAt(e.getX(i), e.getY(i));
                 if (pressed == null) return true;
                 if (p.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                if (p.getBoolean("sound", false)) listener.onClick();
+                if (p.getBoolean("sound", true)) {
+                    sounds.play(p.getInt("soundType", 0), p.getInt("volume", 70),
+                            pressed.code.equals("t: ") || pressed.code.equals("c:enter"));
+                }
                 if (pressed.code.equals("c:delete")) {
                     listener.onCommand("delete");
                     consumed = true;
@@ -864,6 +969,10 @@ public final class Miftah {
             } else if (k.code.startsWith("l:")) {
                 p.edit().putString(pickSource ? "from" : "to", value).apply();
                 build();
+            } else if (k.code.startsWith("e:")) {
+                emojiTab = Integer.parseInt(value);
+                emojiPage = 0;
+                build();
             } else if (k.code.startsWith("d:")) {
                 p.edit().putInt("decor", Integer.parseInt(value)).apply();
                 page = 0;
@@ -894,6 +1003,12 @@ public final class Miftah {
                     case "langPrev": langPage--; break;
                     case "langNext": langPage++; break;
                     case "blank": return;
+                    case "hideTools": p.edit().putBoolean("tools", false).apply(); break;
+                    case "showTools": p.edit().putBoolean("tools", true).apply(); break;
+                    case "emojiPrev": emojiPage--; break;
+                    case "emojiNext": emojiPage++; break;
+                    case "decorPrev": decorPage--; break;
+                    case "decorNext": decorPage++; break;
                     case "history": page = 7; clipPage = 0; break;
                     case "clipPrev": clipPage--; break;
                     case "clipNext": clipPage++; break;
@@ -1057,6 +1172,9 @@ public final class Miftah {
         // never stores items marked sensitive, or anything while in a password field
         private void saveClip() {
             if (!Prefs.get(this).getBoolean("history", true) || isPassword()) return;
+            EditorInfo info = getCurrentInputEditorInfo();
+            // private (incognito) fields ask keyboards not to remember anything
+            if (info != null && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return;
             CharSequence text = clipText();
             if (text != null && text.length() <= 5000) Clips.add(this, text.toString());
         }
@@ -1260,6 +1378,7 @@ public final class Miftah {
         }
 
         @Override public View onCreateInputView() {
+            if (view != null) view.releaseSounds();
             view = new KeyboardView(this, this);
             return view;
         }
@@ -1425,11 +1544,6 @@ public final class Miftah {
         private void toast(String s) {
             Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
         }
-
-        @Override public void onClick() {
-            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-            if (am != null) am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD);
-        }
     }
 
     static final class Prefs {
@@ -1498,6 +1612,7 @@ public final class Miftah {
             int pad = Math.round(20 * getResources().getDisplayMetrics().density);
             box.setPadding(pad, pad, pad, pad);
             ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(0xFFFFF4E6);
             scroll.setFitsSystemWindows(true);
             scroll.addView(box);
             setContentView(scroll);
@@ -1602,7 +1717,11 @@ public final class Miftah {
             title("الكتابة");
             toggle("صف الأرقام", "numbers", true);
             toggle("اهتزاز", "vibrate", true);
-            toggle("صوت المفاتيح", "sound", false);
+            toggle("صوت المفاتيح", "sound", true);
+            note("نوع الصوت");
+            choose(Sounds.NAMES, "soundType", p.getInt("soundType", 0), null);
+            slider("مستوى الصوت", "volume", 0, 100, 70);
+            toggle("قائمة الأدوات فوق الكيبورد", "tools", true);
             field("الزر السريع بجانب المسافة", "quick", "،");
 
             title("الحافظة");
@@ -1611,11 +1730,6 @@ public final class Miftah {
                 Clips.clear(this);
                 Toast.makeText(this, "تم المسح", Toast.LENGTH_SHORT).show();
             });
-            title("الماكرو");
-            note("نص يُكتب بضغطة واحدة. استخدم {date} للتاريخ و {time} للوقت.");
-            for (int i = 0; i < 6; i++) {
-                field("ماكرو " + (i + 1), "macro" + i, i == 0 ? "السلام عليكم" : i == 1 ? "{date}" : "");
-            }
             note("تظهر التغييرات عند فتح الكيبورد من جديد.");
         }
 
@@ -1740,10 +1854,27 @@ public final class Miftah {
             box.addView(spinner);
         }
 
+        private static final int[] ACCENTS = {0xFF8D4A1F, 0xFFD9741E, 0xFF13408F, 0xFF0F7A5C, 0xFF8E2C6E, 0xFFB3362F};
+        private int accent;
+
+        private int nextColor() {
+            return ACCENTS[accent++ % ACCENTS.length];
+        }
+
+        private android.graphics.drawable.GradientDrawable card(int color) {
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setColor(color);
+            d.setCornerRadius(36);
+            return d;
+        }
+
         private void title(String s) {
             TextView t = note(s);
-            t.setTextSize(22);
-            t.setPadding(0, 40, 0, 16);
+            t.setTextSize(20);
+            t.setTextColor(0xFFFFFFFF);
+            t.setPadding(32, 20, 32, 20);
+            t.setBackground(card(nextColor()));
+            ((LinearLayout.LayoutParams) t.getLayoutParams()).setMargins(0, 40, 0, 20);
         }
 
         private TextView note(String s) {
@@ -1756,8 +1887,12 @@ public final class Miftah {
         private void button(String s, Runnable action) {
             Button b = new Button(this);
             b.setText(s);
+            b.setAllCaps(false);
+            b.setTextColor(0xFFFFFFFF);
+            b.setBackground(card(nextColor()));
             b.setOnClickListener(v -> action.run());
             box.addView(b);
+            ((LinearLayout.LayoutParams) b.getLayoutParams()).setMargins(0, 10, 0, 10);
         }
 
         private void toggle(String label, String key, boolean def) {
@@ -1801,6 +1936,66 @@ public final class Miftah {
         }
     }
 
+    /** Key sounds synthesized on the phone: mechanical switch, soft, bubble. */
+    static final class Sounds {
+        static final String[] NAMES = {"ميكانيكي", "هادئ", "فقاعة"};
+        private static final int RATE = 44100;
+        private final SoundPool pool;
+        private final int[] ids = new int[NAMES.length];
+
+        Sounds(Context c) {
+            pool = new SoundPool.Builder().setMaxStreams(6)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .build();
+            for (int kind = 0; kind < ids.length; kind++) {
+                File f = new File(c.getCacheDir(), "key" + kind + ".wav");
+                try (FileOutputStream out = new FileOutputStream(f)) {
+                    out.write(wav(kind));
+                    ids[kind] = pool.load(f.getPath(), 1);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        void play(int kind, int volume, boolean big) {
+            if (kind < 0 || kind >= ids.length) kind = 0;
+            float v = volume / 100f;
+            pool.play(ids[kind], v, v, 1, 0, big ? 0.75f : 0.96f + (float) Math.random() * 0.08f);
+        }
+
+        void release() {
+            pool.release();
+        }
+
+        private static byte[] wav(int kind) {
+            int n = RATE * (kind == 0 ? 60 : 45) / 1000;
+            ByteBuffer b = ByteBuffer.allocate(44 + n * 2).order(ByteOrder.LITTLE_ENDIAN);
+            b.put("RIFF".getBytes()).putInt(36 + n * 2).put("WAVEfmt ".getBytes()).putInt(16)
+                    .putShort((short) 1).putShort((short) 1).putInt(RATE).putInt(RATE * 2)
+                    .putShort((short) 2).putShort((short) 16).put("data".getBytes()).putInt(n * 2);
+            Random random = new Random(7);
+            double low = 0;
+            for (int i = 0; i < n; i++) {
+                double t = i / (double) RATE, v;
+                double noise = random.nextDouble() * 2 - 1;
+                low += 0.25 * (noise - low);
+                if (kind == 0) {
+                    // sharp click followed by the deeper "thock" of the key bottoming out
+                    v = 0.7 * noise * Math.exp(-t * 900) + 0.5 * low * Math.exp(-t * 110)
+                            + 0.35 * Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t * 80);
+                } else if (kind == 1) {
+                    v = 0.8 * low * Math.exp(-t * 180);
+                } else {
+                    v = 0.6 * Math.sin(2 * Math.PI * (420 + 9000 * t) * t) * Math.exp(-t * 90);
+                }
+                b.putShort((short) (Math.max(-1, Math.min(1, v)) * 32000));
+            }
+            return b.array();
+        }
+    }
+
     /** Read-only access to the sticker being sent (cache/out only). */
     public static class StickerProvider extends ContentProvider {
         private File file(Uri uri) {
@@ -1835,20 +2030,25 @@ public final class Miftah {
 
     /** Built-in stickers are drawn by code; user stickers are PNG files. */
     static final class Stickers {
-        static final String[] TABS = {"تحيات", "حب", "مناسبات", "دعاء", "ردود", "مزاج", "صوري"};
+        static final String[] TABS = {"تحيات", "حب", "مناسبات", "دعاء", "ردود", "مزاج", "عراقي", "دراسة", "صوري"};
         private static final String[][] ITEMS = {
             {"👋|السلام عليكم", "🤝|وعليكم السلام", "☀️|صباح الخير", "🌙|مساء الخير", "😴|تصبح على خير", "🌸|صباح الورد",
-             "😊|هلا والله", "🚗|في الطريق", "✨|شلونك؟", "👋|مع السلامة", "🌹|أهلاً وسهلاً", "☕|قهوة الصباح"},
+             "😊|هلا والله", "🚗|في الطريق", "✨|شلونك؟", "👋|مع السلامة", "🌹|أهلاً وسهلاً", "☕|قهوة الصباح", "🌞|يوم سعيد", "🌼|صباحك ورد", "🌌|ليلة سعيدة", "🤗|اشلونكم", "🫡|حياك الله", "🛫|رحلة موفقة", "🏠|وصلت البيت", "📞|اتصل بيه", "🕐|وينك؟", "🎈|منورين", "💐|نورتنا", "😄|أسعد الله أوقاتكم"},
             {"❤️|أحبك", "🥰|اشتقت لك", "🌹|يا غالي", "💐|لعيونك", "💖|أنت بالقلب", "🤗|حضن كبير",
-             "😘|بوسة", "💞|الله يخليك لي", "🌷|يا ورد"},
+             "😘|بوسة", "💞|الله يخليك لي", "🌷|يا ورد", "👩‍❤️‍👨|عمري", "💘|روحي", "🫶|فدوة أروحلك", "🌙|يا قمر", "🦋|يا حلو", "💌|رسالة حب", "🔐|قلبي إلك", "🌻|يا غالية", "🥺|لا تزعل", "💓|نبض قلبي", "🤍|دمت لي", "🎁|هديتك"},
             {"🎉|كل عام وأنتم بخير", "🌙|رمضان كريم", "🕌|عيد مبارك", "🎂|عيد ميلاد سعيد", "🎓|مبروك النجاح", "💍|ألف مبروك",
-             "🎆|سنة سعيدة 2027", "👶|مبروك المولود", "🕋|حج مبرور"},
+             "🎆|سنة سعيدة 2027", "👶|مبروك المولود", "🕋|حج مبرور", "🌙|رمضان مبارك", "🍽️|فطور شهي", "🕌|عيد أضحى مبارك", "🎄|أعياد مجيدة", "🌷|عيد الأم", "👔|عيد الأب", "🍎|عيد المعلم", "🌱|نوروز مبارك", "🏠|بيت العافية", "🚗|مبروك السيارة", "💼|مبروك الوظيفة", "🤲|تقبل الله"},
             {"🤲|الحمد لله", "✨|ما شاء الله", "🤲|جزاك الله خيراً", "🕌|جمعة مباركة", "🌿|الله يشفيك", "🤍|الله يرحمه",
-             "📿|سبحان الله", "🤲|آمين", "🌟|بالتوفيق"},
+             "📿|سبحان الله", "🤲|آمين", "🌟|بالتوفيق", "🕋|الله أكبر", "🌿|لا إله إلا الله", "📿|أستغفر الله", "🤲|اللهم صل على محمد", "🤍|إنا لله وإنا إليه راجعون", "🌧️|الله يرزقك", "🛡️|في حفظ الله", "💚|توكلت على الله", "🕊️|الله يفرجها", "🌸|الله يسعدك", "☝️|إن شاء الله", "✨|يا رب"},
             {"👍|تمام", "✅|صار", "🙏|شكراً", "😌|على راسي", "🤔|خليني أفكر", "😅|آسف",
-             "👌|ممتاز", "🚫|لا أبداً", "⏳|دقيقة وأرجع", "😮|معقولة؟", "💪|كفو", "👏|أحسنت"},
+             "👌|ممتاز", "🚫|لا أبداً", "⏳|دقيقة وأرجع", "😮|معقولة؟", "💪|كفو", "👏|أحسنت", "😉|ولا يهمك", "🤷|ما أدري", "🙄|بلا زحمة", "🫂|أنا وياك", "✋|لحظة", "📵|مشغول هسه", "😇|من عيوني", "🤞|إن شاء الله", "👀|دا أشوف", "🔥|خرافي", "💯|مية بالمية", "🤙|خابرني"},
             {"😂|متت ضحك", "😭|ليش هيچ", "😎|ولا يهمك", "🥱|نعسان", "🍔|جوعان", "😡|معصب",
-             "🥳|فرحان", "🤯|راسي انفجر", "🫠|حر موت"},
+             "🥳|فرحان", "🤯|راسي انفجر", "🫠|حر موت", "🥶|برد موت", "🤒|مريض", "😤|ملّيت", "🤤|أريد أكل", "🫣|مستحي", "😏|هاا؟", "🥲|ماشي الحال", "😬|ورطة", "🤩|روعة", "💤|أريد أنام", "🎮|خلي نلعب", "📱|طفى الشحن"},
+            {"😎|هلا بالذيب", "🫡|تدلل", "❤️|عيوني انت", "🍵|جاي مهيل", "🐟|مسگوف", "🍢|كباب عراقي",
+             "🤝|صار وتدلل", "😂|هاي شلون سالفة", "🌴|نخلة العراق", "🦁|أسد الرافدين", "🙌|عاشت ايدك", "😅|على كيفك",
+             "🤔|شكو ماكو؟", "👌|خوش", "💪|سبع", "🫶|فدوة", "😴|دوخة", "🚶|دا أجي"},
+            {"📚|دا أقرا", "✏️|امتحان باچر", "🎓|ناجح", "💻|دا أشتغل", "☕|استراحة", "📅|عندي موعد",
+             "✅|خلصت الواجب", "😵|مخي وگف", "🤓|شاطر", "⏰|تأخرت", "📝|دز الملزمة", "🏆|الأول"},
         };
         private static final int[][] COLORS = {
             {0xFFFF6A88, 0xFFFF99AC}, {0xFF4776E6, 0xFF8E54E9}, {0xFF11998E, 0xFF38EF7D},
@@ -1966,6 +2166,51 @@ public final class Miftah {
                             .addOnSuccessListener(done::done)
                             .addOnFailureListener(e -> done.done(null)))
                     .addOnFailureListener(e -> done.done(null));
+        }
+    }
+
+    /** AES-256-GCM with a key that never leaves the Android Keystore. */
+    static final class Vault {
+        private static final String ALIAS = "miftah.data";
+
+        private static SecretKey key() throws Exception {
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            if (!store.containsAlias(ALIAS)) {
+                KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+                g.init(new KeyGenParameterSpec.Builder(ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build());
+                g.generateKey();
+            }
+            return (SecretKey) store.getKey(ALIAS, null);
+        }
+
+        /** Returns null on failure, so plain text is never written instead. */
+        static String seal(String text) {
+            try {
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, key());
+                byte[] data = c.doFinal(text.getBytes("UTF-8"));
+                return Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ":"
+                        + Base64.encodeToString(data, Base64.NO_WRAP);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        static String open(String sealed) {
+            try {
+                String[] parts = sealed.split(":");
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
+                return new String(c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), "UTF-8");
+            } catch (Exception e) {
+                return null;
+            }
         }
     }
 }
