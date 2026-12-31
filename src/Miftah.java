@@ -1461,8 +1461,8 @@ public final class Miftah {
                         startVoice("ar-SA", service);
                         return;
                     }
-                    // 5, 11, 13: this service cannot be used, so try the next one
-                    if (error == 5 || error == 11 || error == 13) {
+                    // 5, 11, 12, 13: this service cannot be used, so try the next one
+                    if (error == 5 || error == 11 || error == 12 || error == 13) {
                         if (service + 1 < services.size()) {
                             handler.postDelayed(() -> {
                                 if (recognizer == null && isInputViewShown()) startVoice(language, service + 1);
