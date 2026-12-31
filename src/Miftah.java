@@ -190,11 +190,42 @@ public final class Miftah {
         static final String[] NAMES = {"عادي", "تطـويل", "تَشكِيلُ", "خط سفلي", "مشطوب",
                 "Bold", "Sans", "Script", "Fraktur", "Mono", "Circle", "Wide", "Square",
                 "Italic", "Sans Italic", "Black ●", "Black ■", "Small", "Flip",
-                "قلوب", "نجوم", "تاج", "موج", "نقاط", "خط علوي", "خطين", "مد", "دوائر", "أقواس", "همزات", "ورد", "مربعات"};
+                "قلوب", "نجوم", "تاج", "موج", "نقاط", "خط علوي", "خطين", "مد", "دوائر", "أقواس", "همزات", "ورد", "مربعات",
+                "Currency", "Asian", "Greek", "Curvy", "Magic", "Rune", "Soft", "Sup", "Paren", "Accent", "فارسي", "كاف", "ياء", "منقط", "دوائر٢", "ملكي", "أنيق", "فخم", "ناعم", "زهري", "لؤلؤ", "ملوكي", "رقيق", "مزين", "سحابة", "نجمة", "قلب", "ريشة", "تاج٢"};
         // combining marks added after each letter, for the styles from index 19 on
         private static final String[] MARKS = {"\u0651\u064E", "\u06ED\u0670", "\u065B", "\u06E4", "\u06EC",
                 "\u0305", "\u0333", "\u0653", "\u06DF", "\u0654", "\u0655", "\u06E2", "\u20DE"};
         static final String[][] FRAMES = {
+            {"✦ ", " ✦"},
+            {"❖ ", " ❖"},
+            {"◆◇ ", " ◇◆"},
+            {"▓▒░ ", " ░▒▓"},
+            {"♛ ", " ♛"},
+            {"⚜️ ", " ⚜️"},
+            {"🦋 ", " 🦋"},
+            {"🌸🌿 ", " 🌿🌸"},
+            {"💫 ", " 💫"},
+            {"⭐️ ", " ⭐️"},
+            {"❤️‍🔥 ", " ❤️‍🔥"},
+            {"🤍 ", " 🤍"},
+            {"⸙ ", " ⸙"},
+            {"⌯ ", " ⌯"},
+            {"╰☆☆ ", " ☆☆╮"},
+            {"◦•●◉✿ ", " ✿◉●•◦"},
+            {"¸.•'´ ", " `'•.¸"},
+            {"✧･ﾟ ", " ﾟ･✧"},
+            {"ღ ", " ღ"},
+            {"۞ ", " ۞"},
+            {"«-(¯`v´¯)-« ", " »-(¯`v´¯)-»"},
+            {"—͟͞͞★ ", " ★͟͞͞—"},
+            {"▂▃▅▇ ", " ▇▅▃▂"},
+            {"☾ ", " ☽"},
+            {"❥ ", " ❥"},
+            {"𓆩 ", " 𓆪"},
+            {"𓂀 ", " 𓂀"},
+            {"〖 ", " 〗"},
+            {"⦅ ", " ⦆"},
+            {"ﮩ٨ـ ", " ـ٨ﮩ"},
             {"꧁", "꧂"}, {"꧁༺ ", " ༻꧂"}, {"『", "』"}, {"【", "】"}, {"《", "》"}, {"★彡 ", " 彡★"},
             {"•°¯`• ", " •´¯°•"}, {"﴾ ", " ﴿"}, {"✿ ", " ✿"}, {"❀ ", " ❀"}, {"♡ ", " ♡"}, {"💖 ", " 💖"},
             {"🌹 ", " 🌹"}, {"✨ ", " ✨"}, {"🔥 ", " 🔥"}, {"👑 ", " 👑"}, {"⟦", "⟧"}, {"⫷ ", " ⫸"},
@@ -204,8 +235,41 @@ public final class Miftah {
         private static final String SMALL = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
         private static final String FLIP = "ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz";
 
+        // styles after the first 32: look-alike alphabets, Arabic letter swaps, mixed marks
+        private static final String[] ALPHABETS = {"₳฿₵ĐɆ₣₲ⱧłJ₭Ⱡ₥₦Ø₱QⱤ₴₮ɄV₩ӾɎⱫ", "卂乃匚ᗪ乇千Ꮆ卄丨ﾌҜㄥ爪几ㄖ卩Ɋ尺丂ㄒㄩᐯ山乂ㄚ乙", "αвc∂єƒgнιנкℓмησρqяѕтυνωχуz", "ค๒ƈɗﻉिﻭɦٱﻝᛕɭ๓กѻρ۹ɼรՇપ۷ฝซץչ", "ǟɮƈɖɛʄɢɦɨʝӄʟʍռօքզʀֆȶʊʋաӼʏʐ", "ᏗᏰፈᎴᏋᎦᎶᏂᎥᏠᏦᏝᎷᏁᎧᎮᎤᏒᏕᏖᏬᏉᏇጀᎩፚ", "ᗩᗷᑕᗪEᖴGᕼIᒍKᒪᗰᑎOᑭᑫᖇSTᑌᐯᗯ᙭Yᘔ", "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖqʳˢᵗᵘᵛʷˣʸᶻ", "⒜⒝⒞⒟⒠⒡⒢⒣⒤⒥⒦⒧⒨⒩⒪⒫⒬⒭⒮⒯⒰⒱⒲⒳⒴⒵", "áƀćđéƒǵħíĵķĺḿńőṕɋŕśŧúṽẃẍýź"};
+        private static final String[] SWAPS = {"ك:ک ي:ی ه:ھ", "ك:ڪ ي:ي ه:ہ", "ي:ے ك:گ", "ر:ڒ د:ڎ س:ڛ ص:ڞ ط:ڟ ع:ۼ ل:ڷ ن:ڽ و:ۋ", "ر:ړ د:ډ ت:ټ ن:ڼ ي:ۍ ه:ە", "ا:آ ب:پ ج:چ ك:گ ف:ڤ ز:ژ", "ق:ڨ ف:ڢ ن:ں ه:ھ ك:ڪ"};
+        private static final String[] MIXES = {"\u0651\u0650", "\u0652\u065C", "\u06DB", "\u06DA", "\u0653\u065F", "\u064B", "\u0656\u0657", "\u06D8", "\u06DE", "\u065E", "\u08F0", "\u0615"};
+        private static final int BASE = 32;
+
         static boolean arabicStyle(int mode) {
-            return mode < 5 || mode >= 19;
+            return mode < 5 || (mode >= 19 && mode < BASE) || mode >= BASE + ALPHABETS.length;
+        }
+
+        /** A short preview of the style, built the same way as typing. */
+        static String sample(int mode) {
+            String word = arabicStyle(mode) ? "محبكي" : "Abc";
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < word.length(); i++) out.append(apply(mode, word.substring(i, i + 1), out));
+            return out.toString();
+        }
+
+        private static String extra(int i, char c, String ch) {
+            if (i < ALPHABETS.length) {
+                char low = Character.toLowerCase(c);
+                if (low < 'a' || low > 'z') return ch;
+                int[] points = ALPHABETS[i].codePoints().toArray();
+                return low - 'a' < points.length ? new String(Character.toChars(points[low - 'a'])) : ch;
+            }
+            i -= ALPHABETS.length;
+            if (i < SWAPS.length) {
+                for (String pair : SWAPS[i].split(" ")) {
+                    if (pair.charAt(0) == c) return pair.substring(2);
+                }
+                return ch;
+            }
+            i -= SWAPS.length;
+            boolean arabic = c >= 0x0621 && c <= 0x064A;
+            return arabic && i < MIXES.length ? ch + MIXES[i] : ch;
         }
 
         // letters that join to the following letter
@@ -218,6 +282,7 @@ public final class Miftah {
             boolean arabic = c >= 0x0621 && c <= 0x064A;
             char lower = Character.toLowerCase(c);
             boolean latin = lower >= 'a' && lower <= 'z';
+            if (mode >= BASE) return extra(mode - BASE, c, ch);
             if (mode >= 19) {
                 return c == ' ' || mode - 19 >= MARKS.length ? ch : ch + MARKS[mode - 19];
             }
@@ -343,11 +408,10 @@ public final class Miftah {
         private final RectF altBox = new RectF();
 
         private final Runnable longPress = this::onLong;
-        private final Runnable repeat = new Runnable() {
-            @Override public void run() {
-                listener.onCommand("delete");
-                postDelayed(this, 55);
-            }
+        // holding delete clears the whole field once; the undo key brings it back
+        private final Runnable repeat = () -> {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            listener.onCommand("clear");
         };
 
         KeyboardView(Context c, Listener l) {
@@ -423,6 +487,8 @@ public final class Miftah {
                 edit.add(cmd("لصق", "paste", 1));
                 edit.add(cmd("◀", "left", 1));
                 edit.add(cmd("▶", "right", 1));
+                edit.add(cmd("↩", "undo", 1));
+                edit.add(cmd("✖ الكل", "clear", 1.5f));
                 rows.add(edit);
             } else {
                 List<Key> handle = new ArrayList<>();
@@ -435,7 +501,7 @@ public final class Miftah {
             List<Key> last;
             if (page == 1) {
                 row("@ # $ % & - + ( ) /");
-                row("* \" ' : ; ! ؟ ، ؛ =");
+                row("* × ÷ \" ' : ; ! ؟ ، ؛ =");
                 last = row("_ \\ | ~ < > [ ]");
                 last.add(0, cmd("٢/١", "more", 1.5f));
             } else if (page == 2) {
@@ -505,8 +571,7 @@ public final class Miftah {
                     int n = decorPage * 12 + i;
                     Key key;
                     if (n < styles) {
-                        String sample = Decor.arabicStyle(n) ? Decor.NAMES[n]
-                                : Decor.apply(n, "A", null) + Decor.apply(n, "b", null) + " " + Decor.NAMES[n];
+                        String sample = n == 0 ? Decor.NAMES[0] : Decor.sample(n) + " " + Decor.NAMES[n];
                         key = new Key(sample, "d:" + n, 1, n != mode);
                     } else if (n < total) {
                         String[] f = Decor.FRAMES[n - styles];
@@ -573,7 +638,13 @@ public final class Miftah {
                 last = row("z x c v b n m");
                 last.add(0, cmd(shift ? "⬆" : "⇧", "shift", 1.5f));
             }
-            if (page < 3) last.add(cmd("⌫", "delete", 1.5f));
+            if (page < 3) {
+                last.add(cmd("⌫", "delete", 1.5f));
+            } else if (page <= 5) {
+                // emoji, sticker and decoration pages get both delete keys next to the arrows
+                last.add(cmd("⌫", "delete", 1.5f));
+                last.add(cmd("✖ الكل", "clear", 1.8f));
+            }
 
             List<Key> bottom = new ArrayList<>();
             bottom.add(cmd(page == 0 ? "؟123" : arabic ? "أبج" : "ABC", page == 0 ? "sym" : "letters", 1.5f));
@@ -907,7 +978,7 @@ public final class Miftah {
                 if (pressed.code.equals("c:delete")) {
                     listener.onCommand("delete");
                     consumed = true;
-                    postDelayed(repeat, 400);
+                    postDelayed(repeat, 600);
                 } else {
                     postDelayed(longPress, 350);
                 }
@@ -974,7 +1045,7 @@ public final class Miftah {
                 emojiPage = 0;
                 build();
             } else if (k.code.startsWith("d:")) {
-                p.edit().putInt("decor", Integer.parseInt(value)).apply();
+                p.edit().putInt("decor", Integer.parseInt(value)).commit();
                 page = 0;
                 build();
             } else if (k.code.startsWith("f:")) {
@@ -1003,8 +1074,8 @@ public final class Miftah {
                     case "langPrev": langPage--; break;
                     case "langNext": langPage++; break;
                     case "blank": return;
-                    case "hideTools": p.edit().putBoolean("tools", false).apply(); break;
-                    case "showTools": p.edit().putBoolean("tools", true).apply(); break;
+                    case "hideTools": p.edit().putBoolean("tools", false).commit(); break;
+                    case "showTools": p.edit().putBoolean("tools", true).commit(); break;
                     case "emojiPrev": emojiPage--; break;
                     case "emojiNext": emojiPage++; break;
                     case "decorPrev": decorPage--; break;
@@ -1237,6 +1308,8 @@ public final class Miftah {
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "miftah");
         }
         private boolean translating;
+        private String cleared = ""; // last text removed by "clear all", kept in memory only
+        private int clearedSession;
         private int session; // changes whenever the text field changes
 
         // translates the selection, or else the text before the cursor
@@ -1323,6 +1396,10 @@ public final class Miftah {
                 toast("خدمة التعرف على الصوت غير متوفرة في هاتفك");
                 return;
             }
+            startVoice(arabic ? "ar-IQ" : "en-US");
+        }
+
+        private void startVoice(final String language) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onPartialResults(Bundle b) {
@@ -1342,8 +1419,13 @@ public final class Miftah {
                     stopVoice();
                 }
                 @Override public void onError(int error) {
-                    toast("لم أسمعك، حاول مرة أخرى");
                     stopVoice();
+                    // 12 and 13: the dialect is not supported or not downloaded
+                    if ((error == 12 || error == 13) && language.equals("ar-IQ")) {
+                        startVoice("ar-SA");
+                        return;
+                    }
+                    toast(voiceError(error));
                 }
                 @Override public void onReadyForSpeech(Bundle b) { }
                 @Override public void onBeginningOfSpeech() { }
@@ -1354,10 +1436,32 @@ public final class Miftah {
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, arabic ? "ar-IQ" : "en-US")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            if (Prefs.get(this).getBoolean("offlineVoice", false)) {
+                intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            }
             recognizer.startListening(intent);
             if (view != null) view.setListening(true);
+        }
+
+        private static String voiceError(int error) {
+            String why;
+            switch (error) {
+                case 1:
+                case 2: why = "لا يوجد اتصال جيد بالإنترنت"; break;
+                case 3: why = "الميكروفون مشغول أو لا يعمل"; break;
+                case 4: why = "خطأ من خادم التعرف على الصوت"; break;
+                case 6:
+                case 7: why = "لم ألتقط كلاماً، تكلم بعد الضغط مباشرة"; break;
+                case 8: why = "خدمة الصوت مشغولة، انتظر قليلاً"; break;
+                case 9: why = "فعّل إذن الميكروفون لتطبيق Google ولـ Miftah Pro"; break;
+                case 12:
+                case 13: why = "اللغة العربية غير منزلة في خدمة الصوت"; break;
+                default: why = "تعذر التعرف على الصوت";
+            }
+            return why + " (" + error + ")";
         }
 
         private static String best(Bundle b) {
@@ -1463,6 +1567,15 @@ public final class Miftah {
                 return;
             }
             if (ic == null) return;
+            if (cmd.equals("clear")) {
+                clearAll(ic);
+                return;
+            }
+            if (cmd.equals("undo")) {
+                if (!cleared.isEmpty() && clearedSession == session) ic.commitText(cleared, 1);
+                cleared = "";
+                return;
+            }
             if (draft.length() > 0) {
                 if (cmd.equals("delete")) {
                     draft.setLength(draft.offsetByCodePoints(draft.length(), -1));
@@ -1479,7 +1592,7 @@ public final class Miftah {
                 finishDraft();
             }
             switch (cmd) {
-                case "delete": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); break;
+                case "delete": deleteOne(ic); break;
                 case "left": sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT); break;
                 case "right": sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT); break;
                 case "all": ic.performContextMenuAction(android.R.id.selectAll); break;
@@ -1489,6 +1602,46 @@ public final class Miftah {
                 case "enter": enter(ic); break;
                 default: break;
             }
+        }
+
+        private void clearAll(InputConnection ic) {
+            stopVoice();
+            dropDraft();
+            ic.finishComposingText();
+            CharSequence before = ic.getTextBeforeCursor(100000, 0);
+            CharSequence selected = ic.getSelectedText(0);
+            CharSequence after = ic.getTextAfterCursor(100000, 0);
+            String b = before == null ? "" : before.toString();
+            String m = selected == null ? "" : selected.toString();
+            String a = after == null ? "" : after.toString();
+            if (b.isEmpty() && m.isEmpty() && a.isEmpty()) return;
+            cleared = isPassword() ? "" : b + m + a;
+            clearedSession = session;
+            ic.beginBatchEdit();
+            if (!m.isEmpty()) ic.commitText("", 1);
+            ic.deleteSurroundingText(b.length(), a.length());
+            ic.endBatchEdit();
+            showBar();
+        }
+
+        // a decorated letter (with its marks or tatweel) goes in a single press
+        private void deleteOne(InputConnection ic) {
+            CharSequence selected = ic.getSelectedText(0);
+            CharSequence before = ic.getTextBeforeCursor(12, 0);
+            if ((selected == null || selected.length() == 0) && before != null && before.length() > 0) {
+                int start = before.length();
+                while (start > 0 && Character.getType(before.charAt(start - 1)) == Character.NON_SPACING_MARK) start--;
+                boolean marked = start < before.length();
+                if (start > 0) start -= Character.charCount(Character.codePointBefore(before, start));
+                boolean stretched = start > 0 && before.charAt(start - 1) == 'ـ'
+                        && Character.isLetter(before.charAt(start));
+                if (stretched) start--;
+                if (marked || stretched) {
+                    ic.deleteSurroundingText(before.length() - start, 0);
+                    return;
+                }
+            }
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
         }
 
         private void enter(InputConnection ic) {
@@ -1549,7 +1702,8 @@ public final class Miftah {
     static final class Prefs {
         static final String[] THEME_NAMES = {"ليلي RGB", "فاتح", "نيون", "محيط", "غروب",
                 "زجاجي", "بابل", "وردي", "زمردي", "ذهبي أسود",
-                "مجرة", "لافندر", "قهوة", "نعناع", "ياقوت", "سماء", "كرز", "رمال"};
+                "مجرة", "لافندر", "قهوة", "نعناع", "ياقوت", "سماء", "كرز", "رمال",
+                "خشبي", "رخام", "كربون", "محيط عميق", "غابة", "فضاء RGB", "ثلج", "بنفسج ملكي", "حلوى", "بطيخ", "ليمون", "ماتريكس", "شفق", "نحاسي", "فيروز عراقي", "عنابي", "رمادي هادئ", "غروب بنفسجي", "أسود صافي", "قوس قزح", "سكري", "أزرق ملكي"};
         // background top, key, special key, text, accent, background bottom, border (0 = none)
         static final int[][] THEMES = {
             {0xFF0E0F13, 0xFF23252D, 0xFF171920, 0xFFFFFFFF, 0xFF5B8CFF, 0xFF0E0F13, 0},
@@ -1570,14 +1724,39 @@ public final class Miftah {
             {0xFF4A90E2, 0xE6FFFFFF, 0x99FFFFFF, 0xFF0B2545, 0xFF2F6FD0, 0xFFBDE3FF, 0},
             {0xFFFF5F7E, 0xE6FFFFFF, 0x99FFFFFF, 0xFF5C0A1E, 0xFFC2184B, 0xFFFFB199, 0},
             {0xFFE8D5B0, 0xFFFFF8EA, 0xFFD6BD8E, 0xFF4A3618, 0xFF9C7430, 0xFFF4E8CF, 0},
+            {0xFF5A2E17, 0xFFC08A5C, 0xFF6B3A22, 0xFFFFF3DD, 0xFFE0831F, 0xFF3B1C0D, 0xFF8A4F2C},
+            {0xFFECEAE6, 0xFFFFFFFF, 0xFFDAD6CF, 0xFF2B2A28, 0xFF8A7F70, 0xFFCFCBC4, 0xFFB9B2A6},
+            {0xFF141414, 0xFF2B2B2B, 0xFF1C1C1C, 0xFFF5F5F5, 0xFFC62828, 0xFF262626, 0xFF4A4A4A},
+            {0xFF001F3F, 0xFF0A4F66, 0xFF063647, 0xFFE0FBFF, 0xFF0A9396, 0xFF005F73, 0},
+            {0xFF1B2E1B, 0xFF3F6134, 0xFF2C4625, 0xFFF1F8E9, 0xFF6D8B3C, 0xFF2F4A28, 0},
+            {0xFF02010A, 0xFF16132B, 0xFF0D0B1C, 0xFFFFFFFF, 0xFF6C4BFF, 0xFF12082E, 0},
+            {0xFFEAF6FF, 0xFFFFFFFF, 0xFFD6ECFC, 0xFF123A5C, 0xFF3A8DDE, 0xFFC7E3FA, 0xFFA9D0F0},
+            {0xFF2D0A4E, 0xFF5B2A91, 0xFF3C136A, 0xFFFFF0FF, 0xFFB5179E, 0xFF4A1680, 0xFFD4A6FF},
+            {0xFFFFC8DD, 0xFFFFFFFF, 0xFFFFE5EC, 0xFF5A2A55, 0xFFD6568C, 0xFFBDE0FE, 0},
+            {0xFF14532D, 0xFFE11D48, 0xFF9F1239, 0xFFFFFFFF, 0xFF22C55E, 0xFF166534, 0xFFBBF7D0},
+            {0xFFFFF9C4, 0xFFFFFFFF, 0xFFFFEE58, 0xFF4A4200, 0xFFB58900, 0xFFFFF176, 0},
+            {0xFF000000, 0xFF041204, 0xFF020A02, 0xFF39FF14, 0xFF0B6B00, 0xFF001A00, 0xFF1F8F0E},
+            {0xFF0F2027, 0xFF24505F, 0xFF173540, 0xFFE8FFF9, 0xFF2A9D8F, 0xFF2C5364, 0},
+            {0xFF3E2016, 0xFFA55D38, 0xFF5C301D, 0xFFFFEBD6, 0xFFD08C60, 0xFF7A4128, 0xFFE6A57E},
+            {0xFF004D5A, 0xFF0E8F9B, 0xFF036570, 0xFFFFFFFF, 0xFFC99A2E, 0xFF007C89, 0xFFF2C14E},
+            {0xFF35050F, 0xFF7D1B30, 0xFF50091A, 0xFFFFE9C7, 0xFFB8860B, 0xFF6A0F24, 0xFFC9A24B},
+            {0xFF37414B, 0xFF66727F, 0xFF48535E, 0xFFFFFFFF, 0xFF2F80ED, 0xFF55626F, 0},
+            {0xFF42275A, 0xFF8A5A82, 0xFF5E3A62, 0xFFFFF4FA, 0xFFE94E77, 0xFF734B6D, 0},
+            {0xFF000000, 0xFF111111, 0xFF080808, 0xFFFFFFFF, 0xFF2962FF, 0xFF000000, 0},
+            {0xFF101014, 0xFF1F1F27, 0xFF17171D, 0xFFFFFFFF, 0xFFFF4081, 0xFF101014, 0},
+            {0xFFFDF0D5, 0xFFFFFDF7, 0xFFEFD9AE, 0xFF5C4320, 0xFFC0843D, 0xFFF5DEB3, 0xFFD9B77E},
+            {0xFF0A1A5C, 0xFF1E46B8, 0xFF102A80, 0xFFFFFFFF, 0xFFD4A017, 0xFF13308F, 0xFF8FB0FF},
         };
         // preset applied when a theme is picked
         static final boolean[] THEME_RGB = {true, false, false, false, false, false, false, false, false, false,
-                false, false, false, false, false, false, false, false};
+                false, false, false, false, false, false, false, false,
+                false, false, false, false, false, true, false, false, false, false, false, false, true, false, false, false, false, false, false, true, false, false};
         static final int[] THEME_SHAPE = {0, 0, 2, 0, 0, 0, 0, 3, 5, 4,
-                0, 2, 8, 6, 5, 3, 7, 0};
+                0, 2, 8, 6, 5, 3, 7, 0,
+                8, 0, 5, 2, 6, 4, 3, 7, 2, 0, 0, 1, 0, 5, 7, 8, 0, 9, 10, 3, 6, 0};
         static final int[] THEME_RADIUS = {9, 10, 21, 10, 10, 12, 6, 10, 10, 10,
-                12, 10, 10, 10, 10, 10, 10, 8};
+                12, 10, 10, 10, 10, 10, 10, 8,
+                8, 8, 8, 20, 10, 10, 10, 10, 20, 14, 16, 0, 12, 8, 10, 10, 10, 6, 0, 10, 10, 9};
 
         static final String[] SHAPES = {"مستدير", "مربع", "كبسولة", "دائري", "سداسي", "مثمّن",
                 "ورقة شجر", "قوس", "ثلاثي الأبعاد", "مائل", "بدون خلفية"};
@@ -1602,6 +1781,7 @@ public final class Miftah {
     public static class SettingsActivity extends Activity {
         private LinearLayout box;
         private SharedPreferences p;
+        private ScrollView page;
 
         @Override protected void onCreate(Bundle state) {
             super.onCreate(state);
@@ -1616,6 +1796,9 @@ public final class Miftah {
             scroll.setFitsSystemWindows(true);
             scroll.addView(box);
             setContentView(scroll);
+            int y = getIntent().getIntExtra("scroll", 0);
+            scroll.post(() -> scroll.scrollTo(0, y));
+            page = scroll;
 
             title("Miftah Pro");
             button("١. تفعيل الكيبورد", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -1652,24 +1835,8 @@ public final class Miftah {
             });
             slider("تعتيم الخلفية", "dim", 0, 80, 30);
             slider("وضوح الأزرار فوق الصورة", "opacity", 20, 100, 70);
-            note("الثيم");
-            Spinner themes = new Spinner(this);
-            themes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Prefs.THEME_NAMES));
-            themes.setSelection(p.getInt("theme", 0));
-            themes.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-                @Override public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
-                    // the listener also fires on open: only apply the preset on a real change
-                    if (pos == p.getInt("theme", 0)) return;
-                    p.edit().putInt("theme", pos)
-                            .putBoolean("rgb", Prefs.THEME_RGB[pos])
-                            .putInt("shape", Prefs.THEME_SHAPE[pos])
-                            .putInt("radius", Prefs.THEME_RADIUS[pos])
-                            .apply();
-                    recreate();
-                }
-                @Override public void onNothingSelected(AdapterView<?> a) { }
-            });
-            box.addView(themes);
+            note("تصاميم الكيبورد: اضغط على التصميم لاختياره");
+            gallery();
             note("خط الأزرار");
             choose(Prefs.FONT_NAMES, "font", p.getInt("font", 0), null);
             note("نمط الخط");
@@ -1724,6 +1891,17 @@ public final class Miftah {
             toggle("قائمة الأدوات فوق الكيبورد", "tools", true);
             field("الزر السريع بجانب المسافة", "quick", "،");
 
+            title("العمل بدون إنترنت");
+            note("نزّل لغتي الترجمة مرة واحدة والإنترنت يعمل، ثم تعمل الترجمة بدونه.");
+            button("تنزيل لغتي الترجمة", () -> {
+                String from = p.getString("from", "ar"), to = p.getString("to", "en");
+                if (from.equals(to)) return;
+                Toast.makeText(this, "جاري التنزيل…", Toast.LENGTH_SHORT).show();
+                Translate.run("a", from, to, result -> Toast.makeText(this,
+                        result != null ? "جاهزة بدون إنترنت" : "فشل التنزيل، تأكد من الإنترنت",
+                        Toast.LENGTH_LONG).show());
+            });
+            toggle("الكتابة بالصوت بدون نت (تحتاج حزمة العربية)", "offlineVoice", false);
             title("الحافظة");
             toggle("حفظ النصوص المنسوخة", "history", true);
             button("مسح الحافظة", () -> {
@@ -1868,6 +2046,70 @@ public final class Miftah {
             return d;
         }
 
+        // every design drawn in its own colours, two per row
+        private void gallery() {
+            float dp = getResources().getDisplayMetrics().density;
+            LinearLayout row = null;
+            for (int i = 0; i < Prefs.THEMES.length; i++) {
+                if (i % 2 == 0) {
+                    row = new LinearLayout(this);
+                    box.addView(row);
+                }
+                final int pos = i;
+                int[] th = Prefs.THEMES[i];
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setPadding((int) (6 * dp), (int) (6 * dp), (int) (6 * dp), (int) (6 * dp));
+                android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{th[0], th[5]});
+                back.setCornerRadius(14 * dp);
+                if (p.getInt("theme", 0) == i) back.setStroke((int) (4 * dp), 0xFFFF9800);
+                tile.setBackground(back);
+                for (String letters : new String[]{"ض ص ث ق ف", "ش س ي ب ل"}) {
+                    LinearLayout keys = new LinearLayout(this);
+                    keys.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                    for (String letter : letters.split(" ")) {
+                        TextView key = new TextView(this);
+                        key.setText(letter);
+                        key.setGravity(android.view.Gravity.CENTER);
+                        key.setTextColor(th[3]);
+                        android.graphics.drawable.GradientDrawable face = new android.graphics.drawable.GradientDrawable();
+                        face.setColor(th[1]);
+                        int shape = Prefs.THEME_SHAPE[i];
+                        face.setCornerRadius((shape == 2 || shape == 3 ? 20 : shape == 1 ? 0 : 6) * dp);
+                        int edge = Prefs.THEME_RGB[i]
+                                ? android.graphics.Color.HSVToColor(new float[]{keys.getChildCount() * 70f, 0.8f, 1f}) : th[6];
+                        if (edge != 0) face.setStroke(Math.max(1, (int) dp), edge);
+                        key.setBackground(face);
+                        LinearLayout.LayoutParams k = new LinearLayout.LayoutParams(0, (int) (28 * dp), 1);
+                        k.setMargins((int) dp, (int) dp, (int) dp, (int) dp);
+                        keys.addView(key, k);
+                    }
+                    tile.addView(keys);
+                }
+                TextView name = new TextView(this);
+                name.setText((p.getInt("theme", 0) == i ? "✓ " : "") + Prefs.THEME_NAMES[i]);
+                name.setGravity(android.view.Gravity.CENTER);
+                name.setTextColor(th[3]);
+                tile.addView(name);
+                tile.setOnClickListener(v -> {
+                    p.edit().putInt("theme", pos)
+                            .putBoolean("rgb", Prefs.THEME_RGB[pos])
+                            .putInt("shape", Prefs.THEME_SHAPE[pos])
+                            .putInt("radius", Prefs.THEME_RADIUS[pos])
+                            .commit();
+                    // reopen at the same scroll position so the other controls show the new values
+                    Intent again = getIntent().putExtra("scroll", page.getScrollY());
+                    setIntent(again);
+                    recreate();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+                lp.setMargins((int) (4 * dp), (int) (4 * dp), (int) (4 * dp), (int) (4 * dp));
+                row.addView(tile, lp);
+            }
+            if (Prefs.THEMES.length % 2 != 0) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        }
+
         private void title(String s) {
             TextView t = note(s);
             t.setTextSize(20);
@@ -1899,7 +2141,7 @@ public final class Miftah {
             Switch s = new Switch(this);
             s.setText(label);
             s.setChecked(p.getBoolean(key, def));
-            s.setOnCheckedChangeListener((v, on) -> p.edit().putBoolean(key, on).apply());
+            s.setOnCheckedChangeListener((v, on) -> p.edit().putBoolean(key, on).commit());
             s.setPadding(0, 20, 0, 20);
             box.addView(s);
         }
