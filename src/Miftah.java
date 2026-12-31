@@ -6,12 +6,14 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Bitmap;
@@ -58,6 +60,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
+import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -1398,11 +1401,42 @@ public final class Miftah {
                 toast("خدمة التعرف على الصوت غير متوفرة في هاتفك");
                 return;
             }
-            startVoice(arabic ? "ar-IQ" : "en-US");
+            startVoice(arabic ? "ar-IQ" : "en-US", 0);
         }
 
-        private void startVoice(final String language) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        // the phone's default service first, then every other installed one
+        private List<ComponentName> voiceServices() {
+            List<ComponentName> list = new ArrayList<>();
+            list.add(null);
+            for (ResolveInfo r : getPackageManager().queryIntentServices(
+                    new Intent("android.speech.RecognitionService"), 0)) {
+                ComponentName name = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
+                if (r.serviceInfo.packageName.startsWith("com.google.")) list.add(1, name);
+                else list.add(name);
+            }
+            return list;
+        }
+
+        // last resort: hand over to an installed voice typing keyboard
+        private boolean switchToVoiceKeyboard() {
+            if (Build.VERSION.SDK_INT < 28) return false;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                String id = info.getId();
+                if (id.startsWith("com.google.android.googlequicksearchbox/")
+                        || id.startsWith("com.google.android.tts/")) {
+                    switchInputMethod(id);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void startVoice(final String language, final int service) {
+            final List<ComponentName> services = voiceServices();
+            ComponentName chosen = services.get(service);
+            recognizer = chosen == null ? SpeechRecognizer.createSpeechRecognizer(this)
+                    : SpeechRecognizer.createSpeechRecognizer(this, chosen);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onPartialResults(Bundle b) {
                     InputConnection ic = getCurrentInputConnection();
@@ -1424,7 +1458,19 @@ public final class Miftah {
                     stopVoice();
                     // 12 and 13: the dialect is not supported or not downloaded
                     if ((error == 12 || error == 13) && language.equals("ar-IQ")) {
-                        startVoice("ar-SA");
+                        startVoice("ar-SA", service);
+                        return;
+                    }
+                    // 5, 11, 13: this service cannot be used, so try the next one
+                    if (error == 5 || error == 11 || error == 13) {
+                        if (service + 1 < services.size()) {
+                            handler.postDelayed(() -> {
+                                if (recognizer == null && isInputViewShown()) startVoice(language, service + 1);
+                            }, 300);
+                            return;
+                        }
+                        if (switchToVoiceKeyboard()) return;
+                        toast("فعّل «الكتابة بالصوت من Google» من إعدادات لوحة المفاتيح (" + error + ")");
                         return;
                     }
                     toast(voiceError(error));
