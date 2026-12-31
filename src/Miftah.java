@@ -409,10 +409,12 @@ public final class Miftah {
 
         private final Runnable longPress = this::onLong;
         // holding delete clears the whole field once; the undo key brings it back
-        private final Runnable repeat = () -> {
+        private final Runnable repeat = this::clearHeld;
+
+        private void clearHeld() {
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             listener.onCommand("clear");
-        };
+        }
 
         KeyboardView(Context c, Listener l) {
             super(c);
