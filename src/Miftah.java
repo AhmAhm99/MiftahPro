@@ -1399,6 +1399,8 @@ public final class Miftah {
                 toast("الصوت متوقف في حقول كلمة المرور");
                 return;
             }
+            // Google's own voice typing keyboard first, the speech window only without it
+            if (switchToVoiceKeyboard()) return;
             EditorInfo info = getCurrentInputEditorInfo();
             spoken = null;
             spokenFor = info == null ? null : info.packageName;
@@ -1423,6 +1425,21 @@ public final class Miftah {
                 if (live()) onText(text + " ");
                 else if (ic != null) ic.commitText(text + " ", 1);
             });
+        }
+
+        // hand over to Google's voice typing keyboard when it is enabled
+        private boolean switchToVoiceKeyboard() {
+            if (Build.VERSION.SDK_INT < 28) return false;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                String id = info.getId();
+                if (id.startsWith("com.google.android.googlequicksearchbox/")
+                        || id.startsWith("com.google.android.tts/")) {
+                    switchInputMethod(id);
+                    return true;
+                }
+            }
+            return false;
         }
 
         @Override public View onCreateInputView() {
