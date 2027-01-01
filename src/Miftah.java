@@ -431,6 +431,25 @@ public final class Miftah {
             sounds.release();
         }
 
+        // never saved: the toolbar starts hidden every time the keyboard opens
+        private boolean toolsShown;
+
+        void hideTools() {
+            if (!toolsShown) return;
+            toolsShown = false;
+            build();
+        }
+
+        // phone in night mode and the chosen theme is light: use the night theme
+        private boolean night() {
+            int mode = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return p.getBoolean("night", true) && mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+
+        private static boolean dark(int color) {
+            return Color.red(color) * 3 + Color.green(color) * 6 + Color.blue(color) < 1200;
+        }
+
         void reload() {
             p = Prefs.get(getContext());
             page = 0;
@@ -475,7 +494,7 @@ public final class Miftah {
             }
             if (page >= 3) {
                 // no toolbar
-            } else if (p.getBoolean("tools", true)) {
+            } else if (toolsShown) {
                 List<Key> tools = new ArrayList<>();
                 tools.add(cmd("▲", "hideTools", 1));
                 tools.add(cmd("⚙", "settings", 1));
@@ -485,16 +504,6 @@ public final class Miftah {
                 tools.add(cmd("ملصق", "stickers", 1.3f));
                 tools.add(cmd("زخرفة", "decor", 1.4f));
                 rows.add(tools);
-                List<Key> edit = new ArrayList<>();
-                edit.add(cmd("الكل", "all", 1));
-                edit.add(cmd("نسخ", "copy", 1));
-                edit.add(cmd("قص", "cut", 1));
-                edit.add(cmd("لصق", "paste", 1));
-                edit.add(cmd("◀", "left", 1));
-                edit.add(cmd("▶", "right", 1));
-                edit.add(cmd("↩", "undo", 1));
-                edit.add(cmd("✖ الكل", "clear", 1.5f));
-                rows.add(edit);
             } else {
                 List<Key> handle = new ArrayList<>();
                 handle.add(cmd("▼ إظهار القائمة", "showTools", 1));
@@ -712,6 +721,8 @@ public final class Miftah {
         @Override protected void onDraw(Canvas c) {
             int[] th = Prefs.THEMES[Math.min(p.getInt("theme", 0), Prefs.THEMES.length - 1)];
             boolean glow = p.getBoolean("rgb", true);
+            boolean night = night();
+            if (night && !dark(th[0])) th = Prefs.THEMES[0];
             float radius = p.getInt("radius", 10) * dp;
             layoutKeys();
             int shape = p.getInt("shape", 0);
@@ -768,7 +779,8 @@ public final class Miftah {
                         }
                     }
                     int custom = p.getInt("textColor", 0);
-                    int textColor = custom != 0 ? custom
+                    // a dark custom colour would vanish on a dark keyboard
+                    int textColor = custom != 0 && !(night && dark(custom)) ? custom
                             : shape == 10 && glow ? rgb(k.r.centerX(), k.r.centerY()) : th[3];
                     if (k.code.equals("b:") || k.code.startsWith("h:")) paragraph(c, k.label, k.r, textColor);
                     else if (sticker) drawSticker(c, k);
@@ -1079,8 +1091,8 @@ public final class Miftah {
                     case "langPrev": langPage--; break;
                     case "langNext": langPage++; break;
                     case "blank": return;
-                    case "hideTools": p.edit().putBoolean("tools", false).commit(); break;
-                    case "showTools": p.edit().putBoolean("tools", true).commit(); break;
+                    case "hideTools": toolsShown = false; break;
+                    case "showTools": toolsShown = true; break;
                     case "emojiPrev": emojiPage--; break;
                     case "emojiNext": emojiPage++; break;
                     case "decorPrev": decorPage--; break;
@@ -1363,6 +1375,11 @@ public final class Miftah {
                 now.commitText(result, 1);
                 now.endBatchEdit();
             });
+        }
+
+        @Override public void onWindowHidden() {
+            super.onWindowHidden();
+            if (view != null) view.hideTools();
         }
 
         @Override public void onFinishInputView(boolean finishingInput) {
@@ -1896,18 +1913,6 @@ public final class Miftah {
             int color = p.getInt("textColor", 0), selected = 0;
             for (int i = 0; i < Prefs.COLORS.length; i++) if (Prefs.COLORS[i] == color) selected = i;
             choose(Prefs.COLOR_NAMES, "textColor", selected, Prefs.COLORS);
-            EditText hex = new EditText(this);
-            hex.setHint("أو لون خاص مثل ‎#FF8800");
-            box.addView(hex);
-            button("تطبيق اللون الخاص", () -> {
-                String value = hex.getText().toString().trim();
-                if (value.matches("#[0-9a-fA-F]{6}")) {
-                    p.edit().putInt("textColor", android.graphics.Color.parseColor(value)).apply();
-                    Toast.makeText(this, "تم", Toast.LENGTH_SHORT).show();
-                } else {
-                    Toast.makeText(this, "اكتب # وبعدها 6 خانات", Toast.LENGTH_SHORT).show();
-                }
-            });
             button("استيراد خط (TTF أو OTF)", () -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
                 pick.setType("*/*");
@@ -1936,7 +1941,7 @@ public final class Miftah {
             note("نوع الصوت");
             choose(Sounds.NAMES, "soundType", p.getInt("soundType", 0), null);
             slider("مستوى الصوت", "volume", 0, 100, 70);
-            toggle("قائمة الأدوات فوق الكيبورد", "tools", true);
+            toggle("ليلي تلقائياً مع الوضع الليلي للهاتف", "night", true);
             field("الزر السريع بجانب المسافة", "quick", "،");
 
             title("العمل بدون إنترنت");
