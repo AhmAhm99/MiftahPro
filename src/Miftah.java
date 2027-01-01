@@ -250,7 +250,7 @@ public final class Miftah {
 
         /** A short preview of the style, built the same way as typing. */
         static String sample(int mode) {
-            String word = arabicStyle(mode) ? "محبكي" : "Abc";
+            String word = arabicStyle(mode) ? NAMES[mode] : "Abc";
             StringBuilder out = new StringBuilder();
             for (int i = 0; i < word.length(); i++) out.append(apply(mode, word.substring(i, i + 1), out));
             return out.toString();
@@ -381,7 +381,6 @@ public final class Miftah {
         private boolean arabic = true, shift;
         private int page; // 0 letters, 1 symbols, 2 more symbols, 3 emoji, 4 stickers
         private int tab, stickerPage;
-        private boolean listening;
         private String bar; // live translation strip, null when hidden
 
         void setBar(String text) {
@@ -393,13 +392,6 @@ public final class Miftah {
         private int langPage, clipPage, emojiTab, emojiPage, decorPage;
         private Sounds sounds;
         private boolean pickSource; // which side the language grid changes
-
-        void setListening(boolean on) {
-            if (listening == on) return;
-            listening = on;
-            cancelPress();
-            build();
-        }
         private final HashMap<String, Bitmap> thumbs = new HashMap<>();
 
         private Key pressed;
@@ -498,7 +490,7 @@ public final class Miftah {
                 List<Key> tools = new ArrayList<>();
                 tools.add(cmd("▲", "hideTools", 1));
                 tools.add(cmd("⚙", "settings", 1));
-                tools.add(cmd(listening ? "⏹ أسمعك" : "🎤", "voice", listening ? 2 : 1));
+                tools.add(cmd("🎤", "voice", 1));
                 tools.add(cmd("ترجمة", "translator", 1.4f));
                 tools.add(cmd("حافظة", "history", 1.4f));
                 tools.add(cmd("ملصق", "stickers", 1.3f));
@@ -585,7 +577,8 @@ public final class Miftah {
                     int n = decorPage * 12 + i;
                     Key key;
                     if (n < styles) {
-                        String sample = n == 0 ? Decor.NAMES[0] : Decor.sample(n) + " " + Decor.NAMES[n];
+                        String sample = n == 0 ? Decor.NAMES[0] : Decor.arabicStyle(n) ? Decor.sample(n)
+                                : Decor.sample(n) + " " + Decor.NAMES[n];
                         key = new Key(sample, "d:" + n, 1, n != mode);
                     } else if (n < total) {
                         String[] f = Decor.FRAMES[n - styles];
@@ -1117,7 +1110,6 @@ public final class Miftah {
 
     public static class NoorIme extends InputMethodService implements KeyboardView.Listener {
         private KeyboardView view;
-        private SpeechRecognizer recognizer;
 
         // live translation: what was typed (draft) and its translation shown as composing text
         private final Handler handler = new Handler(Looper.getMainLooper());
@@ -1331,7 +1323,6 @@ public final class Miftah {
 
         // translates the selection, or else the text before the cursor
         @Override public void onTranslate() {
-            stopVoice();
             finishDraft();
             InputConnection ic = getCurrentInputConnection();
             if (ic == null || translating) return;
@@ -1383,7 +1374,6 @@ public final class Miftah {
         }
 
         @Override public void onFinishInputView(boolean finishingInput) {
-            stopVoice();
             finishDraft();
             watchClipboard(false);
             incoming = null;
@@ -1396,154 +1386,43 @@ public final class Miftah {
             watchClipboard(false);
             handler.removeCallbacks(liveRun);
             if (tts != null) tts.shutdown();
-            stopVoice();
             super.onDestroy();
         }
 
+        // text coming back from the speech window, and the app that asked for it
+        static String spoken, spokenFor;
+        static long spokenAt;
+
+        // the speech window is a screen of its own: closing it always stops the microphone
         @Override public void onVoice(boolean arabic) {
-            if (recognizer != null) {
-                recognizer.stopListening(); // the final result still arrives
-                return;
-            }
             if (isPassword()) {
                 toast("الصوت متوقف في حقول كلمة المرور");
                 return;
             }
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                toast("اسمح بالميكروفون من الإعدادات");
-                onCommand("settings");
-                return;
+            EditorInfo info = getCurrentInputEditorInfo();
+            spoken = null;
+            spokenFor = info == null ? null : info.packageName;
+            try {
+                startActivity(new Intent(this, SettingsActivity.class)
+                        .putExtra("voice", arabic ? "ar-IQ" : "en-US")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
+            } catch (RuntimeException e) {
+                toast("تعذر فتح الكتابة بالصوت");
             }
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                toast("خدمة التعرف على الصوت غير متوفرة في هاتفك");
-                return;
-            }
-            startVoice(arabic ? "ar-IQ" : "en-US", 0);
         }
 
-        // the phone's default service first, then every other installed one
-        private List<ComponentName> voiceServices() {
-            List<ComponentName> list = new ArrayList<>();
-            list.add(null);
-            for (ResolveInfo r : getPackageManager().queryIntentServices(
-                    new Intent("android.speech.RecognitionService"), 0)) {
-                ComponentName name = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name);
-                if (r.serviceInfo.packageName.startsWith("com.google.")) list.add(1, name);
-                else list.add(name);
-            }
-            return list;
-        }
-
-        // last resort: hand over to an installed voice typing keyboard
-        private boolean switchToVoiceKeyboard() {
-            if (Build.VERSION.SDK_INT < 28) return false;
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
-                String id = info.getId();
-                if (id.startsWith("com.google.android.googlequicksearchbox/")
-                        || id.startsWith("com.google.android.tts/")) {
-                    switchInputMethod(id);
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private void startVoice(final String language, final int service) {
-            final List<ComponentName> services = voiceServices();
-            ComponentName chosen = services.get(service);
-            recognizer = chosen == null ? SpeechRecognizer.createSpeechRecognizer(this)
-                    : SpeechRecognizer.createSpeechRecognizer(this, chosen);
-            recognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onPartialResults(Bundle b) {
-                    InputConnection ic = getCurrentInputConnection();
-                    String text = best(b);
-                    if (!live() && ic != null && text != null) ic.setComposingText(text, 1);
-                }
-                @Override public void onResults(Bundle b) {
-                    InputConnection ic = getCurrentInputConnection();
-                    String text = best(b);
-                    if (live()) {
-                        stopVoice();
-                        if (text != null) onText(text + " ");
-                        return;
-                    }
-                    if (ic != null && text != null) ic.commitText(text + " ", 1);
-                    stopVoice();
-                }
-                @Override public void onError(int error) {
-                    stopVoice();
-                    // 12 and 13: the dialect is not supported or not downloaded
-                    if ((error == 12 || error == 13) && language.equals("ar-IQ")) {
-                        startVoice("ar-SA", service);
-                        return;
-                    }
-                    // 5, 11, 12, 13: this service cannot be used, so try the next one
-                    if (error == 5 || error == 11 || error == 12 || error == 13) {
-                        if (service + 1 < services.size()) {
-                            handler.postDelayed(() -> {
-                                if (recognizer == null && isInputViewShown()) startVoice(language, service + 1);
-                            }, 300);
-                            return;
-                        }
-                        if (switchToVoiceKeyboard()) return;
-                        toast("فعّل «الكتابة بالصوت من Google» من إعدادات لوحة المفاتيح (" + error + ")");
-                        return;
-                    }
-                    toast(voiceError(error));
-                }
-                @Override public void onReadyForSpeech(Bundle b) { }
-                @Override public void onBeginningOfSpeech() { }
-                @Override public void onRmsChanged(float v) { }
-                @Override public void onBufferReceived(byte[] b) { }
-                @Override public void onEndOfSpeech() { }
-                @Override public void onEvent(int type, Bundle b) { }
+        private void insertSpoken(EditorInfo info) {
+            if (spoken == null) return;
+            final String text = spoken;
+            spoken = null;
+            if (isPassword() || info == null || info.packageName == null || !info.packageName.equals(spokenFor)
+                    || System.currentTimeMillis() - spokenAt > 120000) return;
+            handler.post(() -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (live()) onText(text + " ");
+                else if (ic != null) ic.commitText(text + " ", 1);
             });
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            if (Prefs.get(this).getBoolean("offlineVoice", false)) {
-                intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
-            }
-            recognizer.startListening(intent);
-            if (view != null) view.setListening(true);
-        }
-
-        private static String voiceError(int error) {
-            String why;
-            switch (error) {
-                case 1:
-                case 2: why = "لا يوجد اتصال جيد بالإنترنت"; break;
-                case 3: why = "الميكروفون مشغول أو لا يعمل"; break;
-                case 4: why = "خطأ من خادم التعرف على الصوت"; break;
-                case 6:
-                case 7: why = "لم ألتقط كلاماً، تكلم بعد الضغط مباشرة"; break;
-                case 8: why = "خدمة الصوت مشغولة، انتظر قليلاً"; break;
-                case 9: why = "فعّل إذن الميكروفون لتطبيق Google ولـ Miftah Pro"; break;
-                case 12:
-                case 13: why = "اللغة العربية غير منزلة في خدمة الصوت"; break;
-                default: why = "تعذر التعرف على الصوت";
-            }
-            return why + " (" + error + ")";
-        }
-
-        private static String best(Bundle b) {
-            ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            return list == null || list.isEmpty() || list.get(0).isEmpty() ? null : list.get(0);
-        }
-
-        // keeps whatever was already written
-        private void stopVoice() {
-            if (recognizer == null) return;
-            SpeechRecognizer old = recognizer;
-            recognizer = null;
-            old.cancel();
-            old.destroy();
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null && draft.length() == 0) ic.finishComposingText();
-            if (view != null) view.setListening(false);
         }
 
         @Override public View onCreateInputView() {
@@ -1560,6 +1439,7 @@ public final class Miftah {
             watchClipboard(true);
             saveClip();
             showBar();
+            insertSpoken(info);
         }
 
         @Override public boolean onEvaluateFullscreenMode() { return false; }
@@ -1575,7 +1455,6 @@ public final class Miftah {
         }
 
         @Override public void onType(String s) {
-            stopVoice();
             InputConnection ic = getCurrentInputConnection();
             if (ic == null) return;
             int mode = Prefs.get(this).getInt("decor", 0);
@@ -1670,7 +1549,6 @@ public final class Miftah {
         }
 
         private void clearAll(InputConnection ic) {
-            stopVoice();
             dropDraft();
             ic.finishComposingText();
             CharSequence before = ic.getTextBeforeCursor(100000, 0);
@@ -1848,8 +1726,29 @@ public final class Miftah {
         private SharedPreferences p;
         private ScrollView page;
 
+        private void listen(String language) {
+            Intent speak = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, language);
+            if (Prefs.get(this).getBoolean("offlineVoice", false)) {
+                speak.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            }
+            try {
+                startActivityForResult(speak, 9);
+            } catch (android.content.ActivityNotFoundException e) {
+                Toast.makeText(this, "ثبّت أو فعّل تطبيق Google للكتابة بالصوت", Toast.LENGTH_LONG).show();
+                finish();
+            }
+        }
+
         @Override protected void onCreate(Bundle state) {
             super.onCreate(state);
+            String voice = getIntent().getStringExtra("voice");
+            if (voice != null) {
+                if (state == null) listen(voice);
+                return;
+            }
             p = Prefs.get(this);
             box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
@@ -1966,6 +1865,16 @@ public final class Miftah {
 
         @Override protected void onActivityResult(int request, int result, Intent data) {
             super.onActivityResult(request, result, data);
+            if (request == 9) {
+                java.util.ArrayList<String> said = data == null ? null
+                        : data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                if (result == RESULT_OK && said != null && !said.isEmpty()) {
+                    NoorIme.spoken = said.get(0);
+                    NoorIme.spokenAt = System.currentTimeMillis();
+                }
+                finish();
+                return;
+            }
             if (result != RESULT_OK || data == null) return;
             if (request == 2) {
                 boolean ok = data.getData() != null && saveBackground(data.getData());
