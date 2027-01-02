@@ -772,7 +772,6 @@ public final class Miftah {
             } else if (page <= 5) {
                 // emoji, sticker and decoration pages get both delete keys next to the arrows
                 last.add(cmd("⌫", "delete", 1.5f));
-                last.add(cmd("✖ الكل", "clear", 1.8f));
             }
 
             List<Key> bottom = new ArrayList<>();
@@ -953,7 +952,8 @@ public final class Miftah {
                 c.drawRoundRect(box, 12 * dp, 12 * dp, paint);
                 label(c, shown.label, box, dark(th[4]) ? 0xFFFFFFFF : 0xFF000000, 32);
             }
-            if ((glow || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 50);
+            boolean moving = glow && SystemClock.uptimeMillis() - tappedAt < 2000;
+            if ((moving || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 50);
         }
 
         private void paragraph(Canvas c, String s, RectF r, int color) {
@@ -1724,7 +1724,7 @@ public final class Miftah {
 
         private void showHints() {
             if (view == null) return;
-            if (!Prefs.get(this).getBoolean("predict", true) || !assist()) {
+            if (!Prefs.get(this).getBoolean("predict", false) || !assist()) {
                 view.setHints(null);
                 return;
             }
@@ -1735,7 +1735,7 @@ public final class Miftah {
 
         private void learn(String previous, String word) {
             EditorInfo info = getCurrentInputEditorInfo();
-            if (!Prefs.get(this).getBoolean("predict", true) || info == null
+            if (!Prefs.get(this).getBoolean("predict", false) || info == null
                     || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return;
             Predict.learn(previous, word);
         }
@@ -2376,7 +2376,7 @@ public final class Miftah {
             field("الزر السريع بجانب المسافة", "quick", "،");
 
             title("التنبؤ والتصحيح");
-            toggle("اقتراح الكلمات (التنبؤ)", "predict", true);
+            toggle("اقتراح الكلمات (التنبؤ)", "predict", false);
             toggle("تصحيح الأخطاء الإملائية", "autocorrect", true);
             note("اضغط ⌫ بعد التصحيح مباشرة لإرجاع كلمتك.");
             button("مسح الكلمات المتعلمة", () -> {
