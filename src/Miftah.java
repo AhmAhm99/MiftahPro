@@ -460,6 +460,7 @@ public final class Miftah {
             build();
         }
         private int langPage, clipPage, emojiTab, emojiPage, decorPage;
+        private int decorTab = -1; // -1: follow the keyboard language
         private Sounds sounds;
         private boolean pickSource; // which side the language grid changes
         private final HashMap<String, Bitmap> thumbs = new HashMap<>();
@@ -670,22 +671,35 @@ public final class Miftah {
                 last.add(cmd("Google Translate · " + (langPage + 1) + "/" + pages, "none", 1));
             } else if (page == 5) {
                 int mode = p.getInt("decor", 0);
-                int styles = Decor.NAMES.length, total = styles + Decor.FRAMES.length;
-                int pages = (total + 11) / 12;
+                if (decorTab < 0) decorTab = arabic ? 0 : 1;
+                List<Key> tabs = new ArrayList<>();
+                String[] names = {"عربي", "English", "إطارات"};
+                for (int i = 0; i < names.length; i++) tabs.add(new Key(names[i], "q:" + i, 1, i != decorTab));
+                rows.add(tabs);
+                List<Integer> shownItems = new ArrayList<>();
+                int styles = Decor.NAMES.length;
+                if (decorTab == 2) {
+                    for (int n = 0; n < Decor.FRAMES.length; n++) shownItems.add(styles + n);
+                } else {
+                    shownItems.add(0);
+                    for (int n = 1; n < styles; n++) if (Decor.arabicStyle(n) == (decorTab == 0)) shownItems.add(n);
+                }
+                int pages = Math.max(1, (shownItems.size() + 11) / 12);
                 decorPage = (decorPage + pages) % pages;
                 for (int i = 0; i < 12; i++) {
                     if (i % 3 == 0) rows.add(new ArrayList<>());
-                    int n = decorPage * 12 + i;
+                    int at = decorPage * 12 + i;
+                    int n = at < shownItems.size() ? shownItems.get(at) : -1;
                     Key key;
-                    if (n < styles) {
+                    if (n < 0) {
+                        key = new Key("", "c:none", 1, true);
+                    } else if (n < styles) {
                         String sample = n == 0 ? Decor.NAMES[0] : Decor.arabicStyle(n) ? Decor.sample(n)
                                 : Decor.sample(n) + " " + Decor.NAMES[n];
                         key = new Key(sample, "d:" + n, 1, n != mode);
-                    } else if (n < total) {
+                    } else {
                         String[] f = Decor.FRAMES[n - styles];
                         key = new Key(f[0].trim() + " " + f[1].trim(), "f:" + (n - styles), 1, false);
-                    } else {
-                        key = new Key("", "c:none", 1, true);
                     }
                     rows.get(rows.size() - 1).add(key);
                 }
@@ -783,7 +797,7 @@ public final class Miftah {
         // sticker rows are taller than key rows
         private static float tall(List<Key> r) {
             String c = r.get(0).code;
-            if (c.startsWith("w:") || c.startsWith("g:") || (r.size() == 3 && c.equals("c:none"))) return 0.75f;
+            if (c.startsWith("w:") || c.startsWith("g:") || c.startsWith("q:") || (r.size() == 3 && c.equals("c:none"))) return 0.75f;
             if (c.equals("c:showTools")) return 0.6f;
             if (c.equals("c:hideTools") || c.equals("c:all")) return 0.75f;
             if (r.size() > 1 && (r.get(1).code.equals("b:") || r.get(1).code.startsWith("h:"))) return 1.5f;
@@ -913,8 +927,9 @@ public final class Miftah {
                 }
             }
             long age = SystemClock.uptimeMillis() - tappedAt;
-            boolean fading = tapped != null && age < 300;
-            if (fading && p.getBoolean("ripple", true)) {
+            boolean fading = tapped != null && age < 300 && (p.getBoolean("ripple", false)
+                    || p.getInt("popupMode", 0) == 1);
+            if (fading && p.getBoolean("ripple", false)) {
                 // a ring that grows out of the touched key and fades away
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(3 * dp);
@@ -927,7 +942,7 @@ public final class Miftah {
             accent = th[4];
             // old style: drawn inside the keyboard, and stays a moment after the finger lifts
             Key shown = pressed != null ? pressed : fading ? tapped : null;
-            if (alts == null && shown != null && p.getBoolean("popup", false) && p.getInt("popupStyle", 0) == 0
+            if (alts == null && shown != null && p.getInt("popupMode", 0) == 1
                     && shown.code.startsWith("t:") && !shown.code.equals("t: ") && shown.label.length() <= 3) {
                 float w = Math.max(shown.r.width() * 1.5f, 48 * dp), h = shown.r.height() * 1.25f;
                 float left = Math.max(0, Math.min(shown.r.centerX() - w / 2, getWidth() - w));
@@ -938,7 +953,7 @@ public final class Miftah {
                 c.drawRoundRect(box, 12 * dp, 12 * dp, paint);
                 label(c, shown.label, box, dark(th[4]) ? 0xFFFFFFFF : 0xFF000000, 32);
             }
-            if ((glow || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 33);
+            if ((glow || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 50);
         }
 
         private void paragraph(Canvas c, String s, RectF r, int color) {
@@ -1104,7 +1119,7 @@ public final class Miftah {
 
         private void showPreview(Key k) {
             removeCallbacks(hidePreview);
-            if (!p.getBoolean("popup", false) || p.getInt("popupStyle", 0) != 1 || !k.code.startsWith("t:") || k.code.equals("t: ")
+            if (p.getInt("popupMode", 0) != 2 || !k.code.startsWith("t:") || k.code.equals("t: ")
                     || k.label.length() > 3 || getWindowToken() == null) {
                 dismissPreview();
                 return;
@@ -1232,6 +1247,10 @@ public final class Miftah {
                 build();
             } else if (k.code.startsWith("w:")) {
                 listener.onWord(value);
+            } else if (k.code.startsWith("q:")) {
+                decorTab = Integer.parseInt(value);
+                decorPage = 0;
+                build();
             } else if (k.code.startsWith("g:")) {
                 tab = Integer.parseInt(value);
                 stickerPage = 0;
@@ -1278,7 +1297,7 @@ public final class Miftah {
                     case "emoji": page = 3; break;
                     case "letters": page = 0; break;
                     case "stickers": page = 4; break;
-                    case "decor": page = 5; break;
+                    case "decor": page = 5; decorTab = -1; decorPage = 0; break;
                     case "translator": page = 6; pickSource = false; break;
                     case "pickFrom": pickSource = true; break;
                     case "pickTo": pickSource = false; break;
@@ -1442,7 +1461,8 @@ public final class Miftah {
         @Override public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd,
                 int candStart, int candEnd) {
             super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candStart, candEnd);
-            showHints();
+            handler.removeCallbacks(hintRun);
+            handler.postDelayed(hintRun, 120);
             if (!composing) return;
             if (candStart == -1 && candEnd == -1) {
                 dropDraft(); // the app cleared the field, for example after sending
@@ -1699,6 +1719,8 @@ public final class Miftah {
                     && var != InputType.TYPE_TEXT_VARIATION_URI && var != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
                     && var != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
         }
+
+        private final Runnable hintRun = this::showHints;
 
         private void showHints() {
             if (view == null) return;
@@ -2054,11 +2076,26 @@ public final class Miftah {
             }
             if (!prefix.isEmpty()) take(out, words, prefix, start);
             boolean english = prefix.isEmpty() ? !arabic : latin(prefix.charAt(0));
-            for (String w : (english ? ENGLISH : ARABIC).split(" ")) {
-                if (out.size() >= 3) break;
-                if (!out.contains(w) && !w.equals(prefix) && plain(w).startsWith(start)) out.add(w);
+            String[][] dictionary = dictionary(english);
+            for (int i = 0; i < dictionary[0].length && out.size() < 3; i++) {
+                String w = dictionary[0][i];
+                if (dictionary[1][i].startsWith(start) && !out.contains(w) && !w.equals(prefix)) out.add(w);
             }
             return out.toArray(new String[0]);
+        }
+
+        private static final String[][][] split = new String[2][][];
+
+        // [words, the same words ready for matching]
+        private static String[][] dictionary(boolean english) {
+            int i = english ? 1 : 0;
+            if (split[i] == null) {
+                String[] all = (english ? ENGLISH : ARABIC).split(" ");
+                String[] ready = new String[all.length];
+                for (int n = 0; n < all.length; n++) ready[n] = plain(all[n]);
+                split[i] = new String[][]{all, ready};
+            }
+            return split[i];
         }
 
         private static void take(List<String> out, Map<String, Integer> from, String prefix, String start) {
@@ -2348,11 +2385,10 @@ public final class Miftah {
             });
 
             title("ضغط الأزرار");
-            toggle("انبثاق الحرف عند الضغط", "popup", false);
-            note("شكل الانبثاق");
-            choose(new String[]{"القديم (داخل الكيبورد)", "الجديد (فوق الكيبورد)"}, "popupStyle", p.getInt("popupStyle", 0), null);
-            toggle("موجة تفاعلية عند الضغط", "ripple", true);
-            toggle("حروف إضافية بالضغط المطوّل", "alts", true);
+            note("انبثاق الحرف عند الضغط");
+            choose(new String[]{"مطفأ", "القديم (داخل الكيبورد)", "الجديد (فوق الكيبورد)"}, "popupMode", p.getInt("popupMode", 0), null);
+            toggle("موجة تفاعلية عند الضغط", "ripple", false);
+            toggle("انبثاق الحروف الإضافية (أ إ آ) بالضغط المطوّل", "alts", true);
             slider("مدة الضغط على ⌫ حتى يمسح الكل", "clearHold", 600, 3000, 1200);
             toggle("تأكيد قبل إرسال الملصق", "stickerConfirm", true);
             slider("مدة الضغط المطوّل قبل ظهور الحروف الإضافية", "longPress", 200, 700, 350);
