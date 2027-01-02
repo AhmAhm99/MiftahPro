@@ -465,6 +465,13 @@ public final class Miftah {
         private final HashMap<String, Bitmap> thumbs = new HashMap<>();
 
         private Key pressed;
+        private int accent = 0xFF5B8CFF;
+        // a window of its own, so the enlarged letter can rise above the keyboard's top edge
+        private android.widget.PopupWindow preview;
+        private android.widget.TextView previewText;
+        private final Runnable hidePreview = this::dismissPreview;
+        private Key tapped; // last touched key, for the effects after release
+        private long tappedAt;
         private int pointer = -1;
         private float downX;
         private boolean consumed;
@@ -727,13 +734,15 @@ public final class Miftah {
                 last.add(cmd((emojiPage + 1) + " / " + pages, "none", 1));
                 last.add(cmd("›", "emojiNext", 2));
             } else if (arabic) {
-                row("ض ص ث ق ف غ ع ه خ ح ج");
-                row("ش س ي ب ل ا ت ن م ك ط");
-                last = row("ذ ء ؤ ر ى ة و ز ظ د");
+                String[] set = Prefs.letters(p, true);
+                row(set[0]);
+                row(set[1]);
+                last = row(set[2]);
             } else {
-                row("q w e r t y u i o p");
-                row("a s d f g h j k l");
-                last = row("z x c v b n m");
+                String[] set = Prefs.letters(p, false);
+                row(set[0]);
+                row(set[1]);
+                last = row(set[2]);
                 last.add(0, cmd(shift ? "⬆" : "⇧", "shift", 1.5f));
             }
             if (page < 3) {
@@ -884,19 +893,21 @@ public final class Miftah {
                     }
                     label(c, alts[i], cell, i == altIndex ? th[3] : th[0], 22);
                 }
-            } else if (pressed != null && p.getBoolean("popup", true) && pressed.code.startsWith("t:")
-                    && !pressed.code.equals("t: ") && pressed.label.length() <= 2) {
-                // enlarged copy of the letter above the finger
-                float w = Math.max(pressed.r.width() * 1.5f, 48 * dp), h = pressed.r.height() * 1.25f;
-                float left = Math.max(0, Math.min(pressed.r.centerX() - w / 2, getWidth() - w));
-                float top = Math.max(0, pressed.r.top - h - 4 * dp);
-                RectF box = new RectF(left, top, left + w, top + h);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(th[4]);
-                c.drawRoundRect(box, 12 * dp, 12 * dp, paint);
-                label(c, pressed.label, box, dark(th[4]) ? 0xFFFFFFFF : 0xFF000000, 32);
             }
-            if (glow && isShown()) postInvalidateDelayed(33);
+            long age = SystemClock.uptimeMillis() - tappedAt;
+            boolean fading = tapped != null && age < 300;
+            if (fading && p.getBoolean("ripple", true)) {
+                // a ring that grows out of the touched key and fades away
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(3 * dp);
+                paint.setColor(glow ? rgb(tapped.r.centerX(), tapped.r.centerY()) : th[4]);
+                paint.setAlpha((int) (255 * (300 - age) / 300));
+                c.drawCircle(tapped.r.centerX(), tapped.r.centerY(), 12 * dp + 40 * dp * age / 300, paint);
+                paint.setAlpha(255);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            accent = th[4];
+            if ((glow || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 33);
         }
 
         private void paragraph(Canvas c, String s, RectF r, int color) {
@@ -1051,12 +1062,57 @@ public final class Miftah {
             String a = altsFor(pressed.code.substring(2));
             if (a == null) return;
             alts = a.split(" ");
+            dismissPreview();
             altIndex = 0;
             float w = Math.min(46 * dp * alts.length, getWidth());
             float left = Math.max(0, Math.min(pressed.r.centerX() - w / 2, getWidth() - w));
             float top = Math.max(0, pressed.r.top - pressed.r.height() - 8 * dp);
             altBox.set(left, top, left + w, top + pressed.r.height());
             invalidate();
+        }
+
+        private void showPreview(Key k) {
+            removeCallbacks(hidePreview);
+            if (!p.getBoolean("popup", false) || !k.code.startsWith("t:") || k.code.equals("t: ")
+                    || k.label.length() > 3 || getWindowToken() == null) {
+                dismissPreview();
+                return;
+            }
+            if (preview == null) {
+                previewText = new android.widget.TextView(getContext());
+                previewText.setGravity(android.view.Gravity.CENTER);
+                preview = new android.widget.PopupWindow(previewText, 1, 1);
+                preview.setTouchable(false);
+                preview.setClippingEnabled(false);
+                preview.setAnimationStyle(0);
+            }
+            android.graphics.drawable.GradientDrawable box = new android.graphics.drawable.GradientDrawable();
+            box.setColor(0xFF000000 | accent);
+            box.setCornerRadius(12 * dp);
+            box.setStroke(Math.round(2 * dp), 0xFFFFFFFF);
+            previewText.setBackground(box);
+            previewText.setTextColor(dark(accent) ? 0xFFFFFFFF : 0xFF000000);
+            previewText.setTypeface(font);
+            previewText.setTextSize(30);
+            previewText.setText(k.label);
+            int w = Math.round(Math.max(k.r.width() * 1.5f, 52 * dp));
+            int h = Math.round(Math.max(k.r.height() * 1.3f, 60 * dp));
+            int[] at = new int[2];
+            getLocationInWindow(at);
+            int x = at[0] + Math.round(Math.max(0, Math.min(k.r.centerX() - w / 2f, getWidth() - w)));
+            int y = at[1] + Math.round(k.r.top - h - 8 * dp);
+            if (preview.isShowing()) {
+                preview.update(x, y, w, h);
+            } else {
+                preview.setWidth(w);
+                preview.setHeight(h);
+                preview.showAtLocation(this, android.view.Gravity.NO_GRAVITY, x, y);
+            }
+        }
+
+        private void dismissPreview() {
+            removeCallbacks(hidePreview);
+            if (preview != null && preview.isShowing()) preview.dismiss();
         }
 
         private void cancelPress() {
@@ -1069,6 +1125,7 @@ public final class Miftah {
 
         @Override protected void onDetachedFromWindow() {
             cancelPress();
+            dismissPreview();
             super.onDetachedFromWindow();
         }
 
@@ -1083,6 +1140,9 @@ public final class Miftah {
                 consumed = false;
                 pressed = keyAt(e.getX(i), e.getY(i));
                 if (pressed == null) return true;
+                tapped = pressed;
+                tappedAt = SystemClock.uptimeMillis();
+                showPreview(pressed);
                 if (p.getBoolean("vibrate", true)) vibrate();
                 if (p.getBoolean("sound", true)) {
                     sounds.play(p.getInt("soundType", 0), p.getInt("volume", 70),
@@ -1114,6 +1174,7 @@ public final class Miftah {
                 release();
             } else if (a == MotionEvent.ACTION_CANCEL) {
                 cancelPress();
+                dismissPreview();
             }
             invalidate();
             return true;
@@ -1124,6 +1185,8 @@ public final class Miftah {
             String alt = alts != null ? alts[altIndex] : null;
             boolean skip = consumed;
             cancelPress();
+            // stays a moment, so a quick tap is still seen
+            postDelayed(hidePreview, 140);
             if (k == null || skip) return;
             String value = k.code.substring(2);
             if (alt != null) {
@@ -2018,6 +2081,18 @@ public final class Miftah {
     }
 
     static final class Prefs {
+        static final String AR_ROWS = "ض ص ث ق ف غ ع ه خ ح ج\nش س ي ب ل ا ت ن م ك ط\nذ ء ؤ ر ى ة و ز ظ د";
+        static final String EN_ROWS = "q w e r t y u i o p\na s d f g h j k l\nz x c v b n m";
+
+        static String letterKey(boolean arabic) { return arabic ? "rows_ar" : "rows_en"; }
+
+        // three rows of keys, as the user arranged them
+        static String[] letters(android.content.SharedPreferences p, boolean arabic) {
+            String original = arabic ? AR_ROWS : EN_ROWS;
+            String[] rows = p.getString(letterKey(arabic), original).split("\n");
+            return rows.length == 3 ? rows : original.split("\n");
+        }
+
         static final String[] THEME_NAMES = {"ليلي RGB", "فاتح", "نيون", "محيط", "غروب",
                 "زجاجي", "بابل", "وردي", "زمردي", "ذهبي أسود",
                 "مجرة", "لافندر", "قهوة", "نعناع", "ياقوت", "سماء", "كرز", "رمال",
@@ -2228,10 +2303,16 @@ public final class Miftah {
             });
 
             title("ضغط الأزرار");
-            toggle("انبثاق الحرف عند الضغط", "popup", true);
+            toggle("انبثاق الحرف عند الضغط", "popup", false);
+            toggle("موجة تفاعلية عند الضغط", "ripple", true);
             toggle("حروف إضافية بالضغط المطوّل", "alts", true);
             slider("مدة الضغط المطوّل قبل ظهور الحروف الإضافية", "longPress", 200, 700, 350);
             slider("قوة الاهتزاز (الصفر = اهتزاز الهاتف العادي)", "vibeTime", 0, 60, 0);
+
+            title("ترتيب الأحرف");
+            note("لتبديل موقعين: اضغط الحرف الأول ثم الثاني. لتغيير حرف: اضغط عليه مطولاً.");
+            letterEditor(true, "الحروف العربية");
+            letterEditor(false, "الحروف الإنكليزية");
 
             title("العمل بدون إنترنت");
             note("نزّل لغتي الترجمة مرة واحدة والإنترنت يعمل، ثم تعمل الترجمة بدونه.");
@@ -2487,6 +2568,78 @@ public final class Miftah {
             b.setOnClickListener(v -> action.run());
             box.addView(b);
             ((LinearLayout.LayoutParams) b.getLayoutParams()).setMargins(0, 10, 0, 10);
+        }
+
+        private void letterEditor(boolean arabic, String name) {
+            note(name);
+            LinearLayout keys = new LinearLayout(this);
+            keys.setOrientation(LinearLayout.VERTICAL);
+            keys.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); // the same order as on the keyboard
+            box.addView(keys);
+            fillLetters(keys, arabic, -1);
+            button("الرجوع للترتيب الأصلي (" + name + ")", () -> {
+                p.edit().remove(Prefs.letterKey(arabic)).apply();
+                fillLetters(keys, arabic, -1);
+            });
+        }
+
+        // keys are numbered row * 100 + column; "picked" is the first half of a swap
+        private void fillLetters(LinearLayout keys, boolean arabic, int picked) {
+            keys.removeAllViews();
+            String[][] set = new String[3][];
+            String[] rows = Prefs.letters(p, arabic);
+            for (int r = 0; r < 3; r++) set[r] = rows[r].split(" ");
+            for (int r = 0; r < 3; r++) {
+                LinearLayout line = new LinearLayout(this);
+                for (int i = 0; i < set[r].length; i++) {
+                    final int row = r, column = i, at = r * 100 + i;
+                    TextView key = new TextView(this);
+                    key.setText(set[r][i]);
+                    key.setTextSize(20);
+                    key.setGravity(android.view.Gravity.CENTER);
+                    key.setPadding(0, 24, 0, 24);
+                    key.setTextColor(at == picked ? 0xFFFFFFFF : 0xFF000000);
+                    key.setBackground(card(at == picked ? 0xFFE65100 : 0xFFFFFFFF));
+                    key.setOnClickListener(v -> {
+                        if (picked < 0) {
+                            fillLetters(keys, arabic, at);
+                            return;
+                        }
+                        String first = set[picked / 100][picked % 100];
+                        set[picked / 100][picked % 100] = set[row][column];
+                        set[row][column] = first;
+                        saveLetters(arabic, set);
+                        fillLetters(keys, arabic, -1);
+                    });
+                    key.setOnLongClickListener(v -> {
+                        EditText input = new EditText(this);
+                        input.setText(set[row][column]);
+                        new AlertDialog.Builder(this).setTitle("اكتب الحرف الجديد").setView(input)
+                                .setPositiveButton("حفظ", (dialog, which) -> {
+                                    String value = input.getText().toString().replaceAll("\\s", "");
+                                    if (value.isEmpty() || value.length() > 3) {
+                                        Toast.makeText(this, "من حرف إلى ثلاثة", Toast.LENGTH_SHORT).show();
+                                        return;
+                                    }
+                                    set[row][column] = value;
+                                    saveLetters(arabic, set);
+                                    fillLetters(keys, arabic, -1);
+                                })
+                                .setNegativeButton("إلغاء", null).show();
+                        return true;
+                    });
+                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+                    size.setMargins(3, 5, 3, 5);
+                    line.addView(key, size);
+                }
+                keys.addView(line);
+            }
+        }
+
+        private void saveLetters(boolean arabic, String[][] set) {
+            p.edit().putString(Prefs.letterKey(arabic), String.join(" ", set[0]) + "\n"
+                    + String.join(" ", set[1]) + "\n" + String.join(" ", set[2])).apply();
         }
 
         private void toggle(String label, String key, boolean def) {
