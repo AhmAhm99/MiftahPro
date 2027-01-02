@@ -466,6 +466,8 @@ public final class Miftah {
         private final HashMap<String, Bitmap> thumbs = new HashMap<>();
 
         private Key pressed;
+        private Shader background;
+        private long backgroundLook;
         private String armed; // sticker picked and waiting for "send"
         private int accent = 0xFF5B8CFF;
         // a window of its own, so the enlarged letter can rise above the keyboard's top edge
@@ -843,7 +845,12 @@ public final class Miftah {
             int shape = p.getInt("shape", 0);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFF000000);
-            paint.setShader(new LinearGradient(0, 0, getWidth(), getHeight(), th[0], th[5], Shader.TileMode.CLAMP));
+            long look = ((long) th[0] << 32) ^ th[5] ^ ((long) getWidth() << 20) ^ getHeight();
+            if (look != backgroundLook) {
+                backgroundLook = look;
+                background = new LinearGradient(0, 0, getWidth(), getHeight(), th[0], th[5], Shader.TileMode.CLAMP);
+            }
+            paint.setShader(background);
             c.drawRect(0, 0, getWidth(), getHeight(), paint);
             paint.setShader(null);
             int keyAlpha = 100;
@@ -1103,6 +1110,12 @@ public final class Miftah {
             return best;
         }
 
+        // space can be swiped and some letters have a long-press menu: those wait for release
+        private boolean typesAtOnce(Key k) {
+            return k.code.startsWith("t:") && !k.code.equals("t: ")
+                    && (!p.getBoolean("alts", true) || altsFor(k.code.substring(2)) == null);
+        }
+
         private void onLong() {
             if (pressed == null || !pressed.code.startsWith("t:") || !p.getBoolean("alts", true)) return;
             String a = altsFor(pressed.code.substring(2));
@@ -1198,6 +1211,11 @@ public final class Miftah {
                     listener.onCommand("delete");
                     consumed = true;
                     postDelayed(repeat, p.getInt("clearHold", 1200));
+                } else if (typesAtOnce(pressed)) {
+                    // the letter is written on touch, without waiting for the finger to lift
+                    consumed = true;
+                    listener.onType(pressed.code.substring(2));
+                    if (shift) { shift = false; build(); }
                 } else {
                     postDelayed(longPress, p.getInt("longPress", 350));
                 }
