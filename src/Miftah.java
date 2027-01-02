@@ -465,6 +465,7 @@ public final class Miftah {
         private final HashMap<String, Bitmap> thumbs = new HashMap<>();
 
         private Key pressed;
+        private String armed; // sticker picked and waiting for "send"
         private int accent = 0xFF5B8CFF;
         // a window of its own, so the enlarged letter can rise above the keyboard's top edge
         private android.widget.PopupWindow preview;
@@ -537,6 +538,7 @@ public final class Miftah {
             p = Prefs.get(getContext());
             page = 0;
             shift = false;
+            armed = null;
             cancelPress();
             thumbs.clear();
             font = loadFont();
@@ -568,6 +570,7 @@ public final class Miftah {
 
         private void build() {
             rows.clear();
+            if (page != 4) armed = null;
             if (bar != null) {
                 List<Key> strip = new ArrayList<>();
                 strip.add(cmd("✕", "closeBar", 1));
@@ -711,9 +714,14 @@ public final class Miftah {
                 }
                 last = new ArrayList<>();
                 rows.add(last);
-                last.add(cmd("‹ السابق", "prev", 2));
-                last.add(cmd((stickerPage + 1) + " / " + pages, "none", 1));
-                last.add(cmd("التالي ›", "next", 2));
+                if (armed == null) {
+                    last.add(cmd("‹ السابق", "prev", 2));
+                    last.add(cmd((stickerPage + 1) + " / " + pages, "none", 1));
+                    last.add(cmd("التالي ›", "next", 2));
+                } else {
+                    last.add(cmd("إلغاء", "unarm", 2));
+                    last.add(new Key("إرسال الملصق ✓", "c:send", 3, false));
+                }
             } else if (page == 3) {
                 List<Key> tabs = new ArrayList<>();
                 for (int i = 0; i < Emojis.TABS.length; i++) {
@@ -877,7 +885,17 @@ public final class Miftah {
                     int textColor = custom != 0 && !(night && dark(custom)) ? custom
                             : shape == 10 && glow ? rgb(k.r.centerX(), k.r.centerY()) : th[3];
                     if (k.code.equals("b:") || k.code.startsWith("h:")) paragraph(c, k.label, k.r, textColor);
-                    else if (sticker) drawSticker(c, k);
+                    else if (sticker) {
+                        drawSticker(c, k);
+                        if (k.code.substring(2).equals(armed)) {
+                            outline(k.r, 0, radius);
+                            paint.setStyle(Paint.Style.STROKE);
+                            paint.setStrokeWidth(4 * dp);
+                            paint.setColor(th[4]);
+                            c.drawPath(path, paint);
+                            paint.setStyle(Paint.Style.FILL);
+                        }
+                    }
                     else label(c, k.label, k.r, textColor, k.special ? 15 : 21);
                 }
             }
@@ -907,6 +925,19 @@ public final class Miftah {
                 paint.setStyle(Paint.Style.FILL);
             }
             accent = th[4];
+            // old style: drawn inside the keyboard, and stays a moment after the finger lifts
+            Key shown = pressed != null ? pressed : fading ? tapped : null;
+            if (alts == null && shown != null && p.getBoolean("popup", false) && p.getInt("popupStyle", 0) == 0
+                    && shown.code.startsWith("t:") && !shown.code.equals("t: ") && shown.label.length() <= 3) {
+                float w = Math.max(shown.r.width() * 1.5f, 48 * dp), h = shown.r.height() * 1.25f;
+                float left = Math.max(0, Math.min(shown.r.centerX() - w / 2, getWidth() - w));
+                float top = Math.max(0, shown.r.top - h - 4 * dp);
+                RectF box = new RectF(left, top, left + w, top + h);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(th[4]);
+                c.drawRoundRect(box, 12 * dp, 12 * dp, paint);
+                label(c, shown.label, box, dark(th[4]) ? 0xFFFFFFFF : 0xFF000000, 32);
+            }
             if ((glow || fading) && isShown()) postInvalidateDelayed(fading ? 16 : 33);
         }
 
@@ -1073,7 +1104,7 @@ public final class Miftah {
 
         private void showPreview(Key k) {
             removeCallbacks(hidePreview);
-            if (!p.getBoolean("popup", false) || !k.code.startsWith("t:") || k.code.equals("t: ")
+            if (!p.getBoolean("popup", false) || p.getInt("popupStyle", 0) != 1 || !k.code.startsWith("t:") || k.code.equals("t: ")
                     || k.label.length() > 3 || getWindowToken() == null) {
                 dismissPreview();
                 return;
@@ -1151,7 +1182,7 @@ public final class Miftah {
                 if (pressed.code.equals("c:delete")) {
                     listener.onCommand("delete");
                     consumed = true;
-                    postDelayed(repeat, 600);
+                    postDelayed(repeat, p.getInt("clearHold", 1200));
                 } else {
                     postDelayed(longPress, p.getInt("longPress", 350));
                 }
@@ -1192,12 +1223,19 @@ public final class Miftah {
             if (alt != null) {
                 listener.onType(alt);
             } else if (k.code.startsWith("s:")) {
-                listener.onSticker(value);
+                if (!p.getBoolean("stickerConfirm", true) || value.equals(armed)) {
+                    armed = null;
+                    listener.onSticker(value);
+                } else {
+                    armed = value; // first tap only picks it
+                }
+                build();
             } else if (k.code.startsWith("w:")) {
                 listener.onWord(value);
             } else if (k.code.startsWith("g:")) {
                 tab = Integer.parseInt(value);
                 stickerPage = 0;
+                armed = null;
                 build();
             } else if (k.code.startsWith("m:")) {
                 listener.onMacro(value);
@@ -1265,8 +1303,15 @@ public final class Miftah {
                     case "closeBar": listener.onCloseBar(); return;
                     case "speak": listener.onSpeak(); return;
                     case "translate": listener.onTranslate(); return;
-                    case "prev": stickerPage--; break;
-                    case "next": stickerPage++; break;
+                    case "prev": stickerPage--; armed = null; break;
+                    case "next": stickerPage++; armed = null; break;
+                    case "unarm": armed = null; break;
+                    case "send": {
+                        String id = armed;
+                        armed = null;
+                        if (id != null) listener.onSticker(id);
+                        break;
+                    }
                     case "none": return;
                     case "voice": listener.onVoice(arabic); return;
                     default: listener.onCommand(value); return;
@@ -2304,8 +2349,12 @@ public final class Miftah {
 
             title("ضغط الأزرار");
             toggle("انبثاق الحرف عند الضغط", "popup", false);
+            note("شكل الانبثاق");
+            choose(new String[]{"القديم (داخل الكيبورد)", "الجديد (فوق الكيبورد)"}, "popupStyle", p.getInt("popupStyle", 0), null);
             toggle("موجة تفاعلية عند الضغط", "ripple", true);
             toggle("حروف إضافية بالضغط المطوّل", "alts", true);
+            slider("مدة الضغط على ⌫ حتى يمسح الكل", "clearHold", 600, 3000, 1200);
+            toggle("تأكيد قبل إرسال الملصق", "stickerConfirm", true);
             slider("مدة الضغط المطوّل قبل ظهور الحروف الإضافية", "longPress", 200, 700, 350);
             slider("قوة الاهتزاز (الصفر = اهتزاز الهاتف العادي)", "vibeTime", 0, 60, 0);
 
